@@ -1,0 +1,241 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "gap",
+    "findings",
+    "ratings",
+    "partial",
+    "followup",
+    "recommendation",
+    "coverage"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "title",
+          "path",
+          "side",
+          "line",
+          "code",
+          "evidence",
+          "fix"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "new",
+              "old",
+              "none"
+            ]
+          },
+          "line": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ratings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "evidence",
+          "details",
+          "refs"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "enum": [
+              "0",
+              "1",
+              "2",
+              "3",
+              "NA",
+              "unknown"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "partial": {
+      "type": "boolean"
+    },
+    "followup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "open",
+              "unknown"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "recommendation": {
+      "type": "string",
+      "enum": [
+        "建议合入",
+        "建议修改后复检",
+        "建议暂缓合入",
+        "需人工确认"
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "正确性",
+        "数值精度",
+        "性能",
+        "内存",
+        "同步",
+        "兼容性",
+        "测试覆盖",
+        "简洁性"
+      ],
+      "properties": {
+        "正确性": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "数值精度": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "性能": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "内存": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "同步": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "兼容性": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "测试覆盖": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        },
+        "简洁性": {
+          "type": "string",
+          "enum": [
+            "已静态检查",
+            "存在问题",
+            "待验证",
+            "不适用"
+          ]
+        }
+      }
+    },
+    "gap": {
+      "type": "string"
+    }
+  }
+}

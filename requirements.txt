@@ -1,0 +1,15 @@
+# Review Robot | Python >= 3.9 on macOS or Linux (fcntl required)
+# No third-party Python packages. This file is valid for pip install -r requirements.txt.
+# Required standard modules include sqlite3, ssl, urllib, fcntl and concurrent.futures.
+#
+# System prerequisites (not installed by pip)
+# - Git >= 2.25 with HTTPS, restore and partial clone support
+# - Authenticated Codex CLI with exec, resume, --ignore-user-config, --ephemeral,
+#   --json, --output-schema and --sandbox read-only. Tested on 0.179.0-alpha.5.1.
+# - HTTPS to GitHub (pinned rules), Codex and your selected hosting API
+# - GITHUB_TOKEN and/or GITCODE_TOKEN, or macOS Keychain (see README.md)
+# - Optional: macOS launchctl for autostart, sqlite3 CLI for session inspection
+#
+# Runtime review instructions are pinned in skills.lock.json. No global install.
+# Run python3 deploy.py for guided setup and preview, or python3 deploy.py --publish
+# for live comments. Use python3 deploy.py --check to prepare without starting.

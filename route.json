@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operators",
+    "uncertain",
+    "topics"
+  ],
+  "properties": {
+    "operators": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "uncertain": {
+      "type": "boolean"
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "ascend-targets",
+          "synchronization",
+          "dsl",
+          "evidence",
+          "sources"
+        ]
+      }
+    }
+  }
+}

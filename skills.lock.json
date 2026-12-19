@@ -1,0 +1,22 @@
+{
+  "commit": "54929c49908b301b85a89ff91892a986c2ed56ca",
+  "files": {
+    "imreview-v2/SKILL.md": "6652837680b11195c9aedc38fe26a6fb99e4a2b50fcfc8828ed15f727b300045",
+    "imreview-v2/references/claim-evidence.md": "d96a8b47a5b8afea51979faae3f66b57b6eb59f0c4aff3a029e9d80c0f002704",
+    "imreview-v2/references/continuation.md": "14ab6135bf9f4962930e9055aabec8f219dbcf9934159808c4872db7d75ef3d8",
+    "imreview-v2/references/direct-protocol.md": "3a8ec0d4e107ff17d509c6106ab803a5522423c97d073f8ea55c9d3b07bb442f",
+    "imreview-v2/references/finding-verification.md": "d0f8739df2b89aa3014d7c718a2eb4670e5157b8946a551ceb53792bdbb98020",
+    "imreview-v2/references/knowledge-trace.md": "a8fd7cb1ae7b7e961f3b20fc409d05d5f9f4ee143669c7276b219def4cc4c25f",
+    "imreview-v2/references/pr-feedback.md": "9ec3d97645c0ff46e7d8716e8c1eeb09106a6b0fb46f71a34a95a7dc797669ff",
+    "imreview-v2/references/review-score.md": "e4fab24bc699596a37c58ee95f2fe5aaeeba732d147ef40921b57b79ddf02485",
+    "imreview-v2/references/semantic-coverage.md": "e9d5531353064967d3b31e13a0a9c2f1380fa6c90c03c67610336a763cc06ec6",
+    "imreview-v2/references/snapshot-and-safety.md": "bd7db120d10945a2914ecaa92a40facecb8f0e075a0308fb52e27ed8bfa55b2b",
+    "ascend-op-review/SKILL.md": "7bcbf1fc7993cae01d8da93f513bb24a906de8a3c53c2f6dd1db86b0502f2f9a",
+    "ascend-op-review/references/ascend-targets.md": "21401710a1783045b88f5c3a5f109997110996e2f01e57057983e272b4542ae8",
+    "ascend-op-review/references/contracts.md": "10297792256f4443137703063b1343e12fb2e7d4a40f364a2b5f016c86526b9e",
+    "ascend-op-review/references/dsl.md": "663a1e90bdfacac9066ca7a5d58ce9c176b90ddb256ac32b4d1f95cd5ceffede",
+    "ascend-op-review/references/evidence.md": "4772f49d2718980a3adac106d972c11c9facb4ad33efdca11208f8a6b464b870",
+    "ascend-op-review/references/sources.md": "006f0a215bd6b42b7c7544136ecd739473d52b5153153032b9ada793da51c8b5",
+    "ascend-op-review/references/synchronization.md": "b0771b50e805a487456f4b911dc750667cb3d8d65c054739271951d100895ef8"
+  }
+}

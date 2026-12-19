@@ -1,0 +1,135 @@
+"""Render reports and cache only artifacts belonging to successful tasks."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from rules import skill_folder
+
+ROOT=Path(__file__).resolve().parent
+
+
+def help_text(name):
+    commands=[('', '完整检视、行内意见和评分'),('review','同默认检视'),
+              ('recheck','强制完整复检，跟踪历史问题'),('summary','总结修改内容和影响'),
+              ('incremental','只检视上次成功检视后的净变化，无可靠基线时完整检视'),
+              ('score','查看详细得分及扣分依据，不发表行内意见'),('help','查看帮助')]
+    return '| 指令 | 功能 |\n|---|---|\n'+'\n'.join(
+        f"| `@{name}{' '+cmd if cmd else ''}` | {desc} |" for cmd,desc in commands)
+
+
+def fingerprint(kind,head,meta):
+    fields=['base','title','body','base_ref','head_ref','description_hash']
+    if kind=='score':
+        fields.extend(['ci','mergeable'])
+    digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
+                                      sort_keys=True).encode())
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py']
+    if kind=='summary':
+        paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
+    else:
+        paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
+        for skill in ('imreview-v2','ascend-op-review'):
+            d=skill_folder(skill)
+            for file in sorted(d.rglob('*.md')):
+                st=file.stat()
+                digest.update(str((file.name,st.st_mtime_ns,st.st_size)).encode())
+    for p in paths:
+        digest.update(p.read_bytes())
+    return digest.hexdigest()
+
+
+def cached(db,key,n,kind,fp):
+    row=db.execute("""SELECT artifact FROM tasks WHERE repo=? AND pr=? AND status='done'
+        AND artifact_kind=? AND fingerprint=? ORDER BY completed DESC,rowid DESC LIMIT 1""",
+        (key,n,kind,fp)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def summary(data,invoke,path):
+    rules=(ROOT/'skills/pr-summary/SKILL.md').read_text()
+    result=invoke(rules+'\n'+json.dumps(data,ensure_ascii=False),path,'summary.json')
+    changes='\n'.join('- '+s for s in result['changes'][:6])
+    text=f"**修改目的**\n\n{result['purpose']}\n\n**主要修改**\n\n{changes}\n\n**影响范围**\n\n{result['impact']}"
+    if data.get('skipped'):
+        text+=f"\n\n未覆盖 {data['skipped']} 个文件。"
+    return text.replace('@','＠')
+
+
+def audit(dimensions,ratings,memory,points,gaps,standalone):
+    issues=memory.result['open']
+    rows=[]
+    used=set()
+    for (label,weight),rating in zip(dimensions,ratings):
+        refs=[]
+        if rating['value'] not in ('3','NA'):
+            for key in rating.get('refs',[]):
+                if re.fullmatch('N[1-9][0-9]*',key):
+                    key=f"R{memory.result['round']}-{key[1:]}"
+                if key in issues and key not in used:
+                    refs.append(key)
+                    used.add(key)
+        rows.append(dict(label=label,weight=weight,value=rating['value'],refs=refs,
+                         details=rating.get('details') or [rating['evidence']]))
+    return dict(rows=rows,points=points,gaps=gaps,issues=issues,
+                prefix=f"R{memory.result['round']}-" if standalone else '')
+
+
+def receipts(db,key,n):
+    found={}
+    for (raw,) in db.execute("""SELECT inline_json FROM tasks WHERE repo=? AND pr=?
+             AND status='done' AND inline_json IS NOT NULL ORDER BY completed""",(key,n)):
+        for item in json.loads(raw):
+            if item.get('state')=='sent':
+                found[item['issue']]=item
+    return found
+
+
+def score(db,key,n,report,fp):
+    links=receipts(db,key,n)
+    rows=report['rows']
+    weight=sum(r['weight'] for r in rows if r['value']!='NA')
+    table=['| 维度 | 权重 | 评级 | 得分 | 扣分 |','|---|---:|---:|---:|---:|']
+    reasons=[]
+    for i,row in enumerate(rows,1):
+        value=row['value']
+        w=row['weight']
+        label=row['label']
+        earned=lost='—'
+        grade={'NA':'不适用','unknown':'待核实'}.get(value,value+'/3')
+        if value.isdigit():
+            unit=100*w/(3*weight)
+            earned=f'{unit*int(value):.2f}'
+            lost=f'{unit*(3-int(value)):.2f}'
+        table.append(f'| {label} | {w}% | {grade} | {earned} | {lost} |')
+        if value in ('3','NA'):
+            continue
+        block=[f"**{label}"+(f"（扣 {lost} 分）" if lost!='—' else '（待核实）')+'**']
+        for j,detail in enumerate(row['details'],1):
+            block.append(f'- E{i}-{j} · {detail}')
+        for ref in row['refs']:
+            item=links.get(ref)
+            if item:
+                receipt=item['receipt']
+                ident=f'[{ref}](https://github.com/{key.split(":",1)[1]}/pull/{n}#discussion_r{receipt})' if key.startswith('github:') and receipt.isdigit() else ref
+                block.append(f"- {ident} · `{item['path']}:{item['line']}` · {item['title']}")
+            else:
+                ident='本次评分依据' if report['prefix'] and ref.startswith(report['prefix']) else ref
+                block.append(f"- {ident} · {report['issues'][ref]}")
+        reasons.append('\n'.join(block))
+    points=report['points']
+    total='暂不评分' if points is None else f'{points}/100'
+    table.append(f'| **综合** | {weight}% 适用 | | **{total}** | {100-points if points is not None else "—"} |')
+    lines=['\n'.join(table)]
+    if weight!=100:
+        lines.append('按适用项权重折算为百分制。')
+    if report['gaps']:
+        lines.append('\n'.join(report['gaps']))
+    if reasons:
+        lines.append('**扣分与依据**\n\n'+'\n\n'.join(reasons))
+    prior=db.execute("""SELECT sha,artifact FROM tasks WHERE repo=? AND pr=? AND status='done'
+        AND artifact_kind='score' AND fingerprint!=? ORDER BY completed DESC LIMIT 1""",(key,n,fp)).fetchone()
+    if prior and points is not None:
+        old=json.loads(prior[1])
+        if old['points'] is not None and [x['value']=='NA' for x in rows]==[x['value']=='NA' for x in old['rows']]:
+            lines.append(f"上次 `{prior[0][:10]}` {old['points']} 分，本次 {points-old['points']:+d} 分。")
+    return '\n\n'.join(lines).replace('@','＠')

@@ -1,0 +1,177 @@
+# Review Robot · ReviewTwin
+
+在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
+
+`alex-ai` 是可自行命名的命令前缀。平台显示的实际评论作者是令牌所属账号。无需注册同名账号，也无需平台将 @ 识别为有效用户。
+
+## 快速部署
+
+### 1. 准备环境
+
+| 依赖 | 要求与检查 |
+|---|---|
+| 系统 | macOS 或 Linux，使用普通用户运行。已在 macOS 验证。依赖 Unix 文件锁，原生 Windows 不适用 |
+| Python | 3.9+，执行 `python3 -c "import sqlite3, ssl, fcntl"` 检查标准库。无需安装 pip 包，详见 [requirements.txt](requirements.txt) |
+| Git | 建议 2.25+，执行 `git --version`。需要通过 HTTPS 访问 GitHub 以获取项目及检视规则 |
+| Codex | 安装 [Codex CLI](https://github.com/openai/codex)，例如已有 npm 时执行 `npm install -g @openai/codex`，随后 `codex login` 和 `codex login status`。也会查找 macOS ChatGPT 应用内置的 CLI。需要支持结构化输出、临时会话和 exec resume |
+| 平台令牌 | 仅为要监听的平台准备。需读取目标仓库的 PR、文件差异和评论、当前用户 ID。发布模式还需写入 PR 主评论与行内评论。GitHub 可从 [细粒度令牌](https://github.com/settings/personal-access-tokens/new) 选择目标仓库和 Pull requests 权限。GitCode 从个人设置创建私人令牌。尽量限制仓库范围，避免授予推送代码权限 |
+
+### 2. 启动向导
+
+```bash
+git clone https://github.com/number1roy/review-robot.git
+cd review-robot
+python3 deploy.py
+```
+
+依次输入平台、仓库路径（例如 `Ascend/MindIE-SD`）和分身名称（回车使用 `alex-ai`）。如果本机没有平台凭证，终端将隐藏输入令牌。向导会校验 Codex 登录、下载规则、读取令牌所属用户 ID 和 PR 列表，生成仅允许该 ID 触发的 `config.json`，然后启动前台预览。再次运行沿用配置。令牌不会写进配置文件，临时输入的令牌在进程结束后失效。
+
+| 命令 | 用途 |
+|---|---|
+| `python3 deploy.py --check` | 安装并检查连接，完成配置后退出。不会调用模型或发评论，也不测试写权限 |
+| `python3 deploy.py` | 持续预览，结果打印到本地。除 help 外，检视可能将 PR 内容发给模型并消耗额度 |
+| `python3 deploy.py --publish` | 持续监听并真实回写。也可首次直接使用 |
+| `python3 deploy.py --once` | 预览一轮后退出，可与 `--publish` 组合 |
+
+### 3. 验证与上线
+
+看到“扫描成功”后，用授权账号在打开的 PR 主讨论区**新发一条** `@alex-ai help`。默认约一分钟后可在终端看到帮助表。再发 `@alex-ai review` 验证模型输出。按 Ctrl+C 停止预览，运行 `python3 deploy.py --publish`，待扫描成功后重新发 help 验证回写。两种模式独立建立基线，不会补发预览结果。前台进程随终端关闭而停止，macOS 常驻方式见下文。
+
+## 配置多个仓库
+
+单仓库使用向导即可。要同时监听两个平台，可在首次启动前运行 `cp -n config.example.json config.json`，或编辑向导生成的配置。参考 [完整示例](config.example.json)，移除不用的仓库，替换所有占位符，再运行 `python3 deploy.py --check`。已有配置不会自动查询或更改白名单。
+
+- `name` 填名称，不含 @。所有仓库共用一个名称。每个 `platform` 使用 `github` 或 `gitcode`，`repo` 为 OWNER/REPO。
+- `allowed_ids` 填平台评论对象中 `user.id` 的字符串数组，不能用昵称。授权在入队及执行时检查。使用 `["*"]` 会允许任何评论者消耗你的模型额度。
+- `codex` 可以填可执行文件绝对路径或 `auto`。向导会记录找到的 CLI 路径，移动或更新 CLI 后可改回 auto。
+- 每个平台独立读取 `GITHUB_TOKEN` 或 `GITCODE_TOKEN`，其次查找 macOS 钥匙串。无人值守运行时请通过服务管理器安全注入环境变量，或在 macOS 仅执行所需平台对应的命令，按提示输入令牌。
+
+```bash
+security add-generic-password -U -a review-twin -s review-twin.github -w
+security add-generic-password -U -a review-twin -s review-twin.gitcode -w
+```
+
+## 规则与验证
+
+部署脚本用 Git 从 [技能源仓库](https://github.com/number1roy/vllm-omni-test-result) 读取 [锁定版本和 SHA-256 清单](skills.lock.json) 中的 Markdown，放入本项目 `.review-skills/`。不覆盖全局技能。已有缓存会重新校验。外部规则的许可和使用条件以原仓库为准。摘要规则随项目提供。
+
+```bash
+python3 rules.py          # 仅安装或校验规则，无需平台令牌
+python3 -m unittest -q    # 规则就绪后可离线运行，无模型调用
+python3 smoke.py          # 可选，虚构差异调用真实 Codex，消耗额度
+```
+
+## 命令与行为
+
+| 指令 | 作用 |
+|---|---|
+| `@alex-ai` 或 `@alex-ai review` | 完整检视、行内意见与评分 |
+| `@alex-ai recheck` | 强制复检，逐项核对历史问题 |
+| `@alex-ai summary` | 总结目的、修改和影响，仅发主评论 |
+| `@alex-ai incremental` | 检视上次成功检视后的净变化，无可靠基线时完整检视 |
+| `@alex-ai score` | 详细评分、扣分依据及关联问题，仅发主评论 |
+| `@alex-ai help` | 显示用法，不调用模型 |
+
+请在打开的 PR 主讨论区新建一条评论，只写完整指令。行内回复和编辑旧评论不保证触发。
+
+- 默认使用 imreview-v2，专项规则见下文。执行器将其内容和差异经 stdin 传给 Codex，在每个 PR 独立的持久工作目录运行，不检出 PR，不运行 PR 代码，不转发两平台的令牌环境变量。只读沙箱不等同于完整的虚拟机隔离。请仅对可信请求开放。
+- 首次启动按本机时间建立基线，忽略之前的评论。请保持系统时钟准确。GitHub 查询仓库增量评论并重叠 90 秒。GitCode 每轮列出打开的 PR，按更新时间和评论数筛选变动，按 PR 读取倒序评论，遇到已记录的 ID 停止。每 30 分钟复查未变动的 PR，避免仅靠统计字段漏读。轮询默认间隔 60 秒，扫描与检视可同时进行。间隔从每轮扫描结束后计算。活跃 PR 多时可调大 scheduler.poll_interval。
+- 状态保存在配置文件旁的 *.sqlite，包含评分及评论正文，请私密保管。按平台、仓库、评论 ID 去重。首次执行失败后最多重试三次，发布失败复用已生成的结果并检查回执标记。提交改变则记为 stale，重新发指令即可。若平台改写评论标记或延迟可见，网络超时后仍有重复发布可能。
+- 只处理 API 返回的差异，累计上限 60000 个字符，过大或无文本的文件会跳过。平台自身截断可能无法识别。没有完整仓库上下文，评分仅供参考。合入建议仅供参考，不调用批准、拒绝或合并接口。
+- `python3 -m unittest -v` 中故意模拟超时，出现 TimeoutError 警告且最终 OK 为正常。排查任务可运行 `sqlite3 config.live.sqlite 'select repo,pr,cmd,status,attempts from tasks order by rowid desc limit 20;'`。
+
+## 可选后台启动
+
+先在前台完成真实回写验证，停止前台进程。后台请使用钥匙串，不依赖终端环境变量。以下命令生成并加载登录时运行的正式发布服务，日志在 service.log。登录后机器唤醒、网络可用时才能执行。
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+plist="$HOME/Library/LaunchAgents/local.review-twin.plist"
+python3 launch.py --publish > "$plist"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+```
+
+停用时运行 `launchctl bootout "gui/$(id -u)/local.review-twin"`，再将对应 plist 移出 LaunchAgents。移动项目后需重新生成 plist。
+
+## 平台接口
+
+[GitHub 评论](https://docs.github.com/en/rest/issues/comments) · [GitCode 评论列表](https://docs.gitcode.com/docs/apis/get-api-v-5-repos-owner-repo-pulls-number-comments/) · [GitCode 差异](https://docs.gitcode.com/docs/apis/get-api-v-5-repos-owner-repo-pulls-number-files/) · [GitCode 发布](https://docs.gitcode.com/docs/apis/post-api-v-5-repos-owner-repo-pulls-number-comments/)
+
+## MindIE-SD 专项配置
+
+仅在 GitCode 的 Ascend/MindIE-SD 下，可能包含实现改动的差异先由 Codex 做一次语义分类，会产生额外模型用量。仅确认算子实现、注册、绑定、tiling 或直接构建改动时才读取 ascend-op-review，按片段限制适用范围。仅框架调用、文档、测试等不触发算子专项。归属不清时说明缺口。
+实际评审使用 imreview-v2 的本地静态模式，按 imreview-v2 的规则调用 ascend-op-review，先检查算子契约，再按需选取目标架构、同步、DSL、验证及版本依据。一次评审内部两轮核验，不接入 Direct、知识库或设备。五维加权由程序计算。重要覆盖缺口、跳过文件或维度未评估时暂不输出总分。
+
+## 并发调度
+
+使用 scheduler 配置，修改后重启生效。监听线程先将新增指令连同当时的提交写入 SQLite，再由独立线程领取。每个线程使用自己的数据库连接、HTTP 客户端和按 PR 隔离的 Codex 工作目录。队列会保留任务结果和错误类型。
+
+| 参数 | 默认值 | 含义 |
+| --- | ---: | --- |
+| max_workers | 4 | 同时处理的 PR 上限。遇到频繁限流可调到 2 |
+| poll_interval | 60 | 两次扫描间隔秒数 |
+| task_timeout | 1200 | 每次任务尝试的时间预算，分类和检视共享。每次 Codex 调用仍最多 600 秒 |
+| max_retries | 3 | 首次失败后的重试次数 |
+| retry_delay | 60 | 第一次退避秒数，之后依次 120、240 秒 |
+| same_pr_concurrency | 1 | 同仓库同 PR 强制互斥，固定为 1 |
+| deduplicate_commit | true | 同 PR 同一 head 已检视成功时跳过普通重复请求。需要重新检视或只有基线变化时使用 recheck |
+
+- 运行 `python3 twin.py --status` 查看预览队列，`python3 twin.py --publish --status` 只读查看正式队列。显示各状态总数和最多 100 条任务，优先展示排队和执行中任务，不会发评论。
+- pending 为等待执行或退避，running 为执行中，done 为完成，failed 为重试耗尽，duplicate 为重复提交，stale 为版本变化，unauthorized 为不再授权。队列启动时恢复上次异常退出的 running 任务。未保存结果的任务可能重新推理。已保存结果的任务优先检查远端回执，避免重复发布。
+- 入队时记录扫描时看到的版本。过期任务启动时跳过，执行中版本改变则在回写前丢弃结果，不会强行中断正在进行的推理。GitCode 429 暂停该仓库新任务，识别到 Codex 限流则暂停新任务领取。已启动任务继续。
+- 常驻模式按时间自动重试。`--once` 只执行本轮到期的任务，保留延期重试，不原地等待。Ctrl+C 停止领取任务并等待当前任务完成。避免同时运行预览和正式进程，二者拥有独立队列和并发额度。
+
+## 会话与复检
+
+- 正式检视（含本地预览）使用持久 Codex 线程。算子分类仍使用临时线程。预览、正式发布按各自 SQLite 文件隔离。工作目录位于 `config.preview.sqlite.work/` 或 `config.live.sqlite.work/` 下，按仓库和 PR 分开。会话正文由 Codex 保存在 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`），里面可能包含 PR 正文、差异和模型输出，请按源代码的保密要求管理。不要共享整个运行目录。
+- 首次有效检视成功后保存会话 ID。普通检视遇到新提交，或显式发送 `@alex-ai recheck`，均按本 PR 的 UUID 续接。每次重新读取差异、判断算子范围。相同提交仍需 recheck 才能强制复检。旧版临时会话无法恢复，首次使用持久模式时建立新记录。
+- 只有状态为 done 的正式评审结果会成为后续基线。若恢复时 Codex 明确报告找不到记录，会用已保存的上轮问题和本轮差异创建新线程。网络错误、限流和 ID 不匹配不会触发静默换号。手动交流或过期轮次可能出现在模型上下文中，但程序选择的评分与问题清单只来自本地已完成任务。
+- 问题按首次出现轮次编号，未关闭的问题延续到下轮。缺少复核证据时保持待核实。只有两轮均有总分且适用维度相同时才展示分差。分差是静态检视建议，不能代表设备验证结果。
+- `python3 smoke_session.py` 以虚构 PR 执行两次真实 Codex 检视并验证重启后会话复用，消耗模型额度，测试会话会保存在本机，不访问 GitCode。
+
+### 手动继续会话
+
+在 review-robot 目录运行。预览库将下方 config.live.sqlite 替换成 config.preview.sqlite。没有结果时该模式下还没有成功的 持久检视，勿用 --last 猜测会话。建议先暂停监听，避免人工和机器人并行写入同一个线程。手动对话会进入后续上下文，不会自动发评论。
+
+```bash
+sqlite3 -readonly config.live.sqlite "SELECT repo,pr,session_id,sha FROM pr_sessions ORDER BY completed DESC;"
+sqlite3 -readonly config.live.sqlite "SELECT sha,answer FROM tasks WHERE repo='gitcode:Ascend/MindIE-SD' AND pr=1199 AND status='done' AND review_json IS NOT NULL ORDER BY completed;"
+```
+
+将下方 UUID 替换为上面查到的完整 ID。如果 Codex 已在 PATH 中也可以直接用 codex resume。
+
+```bash
+"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex" resume --sandbox read-only UUID
+```
+
+## 行内检视和整体报告
+
+默认 @ 和 review 使用同一流程。recheck 仍会复用历史会话并复核旧问题。预览模式只在本地输出，正式模式会在目标 PR 先逐条发送行内意见，再提交整体报告。仅主评论区接受触发命令。无需更改原来的指令或授权账号。
+
+- 只有实际新增或修改后的代码行能收到行内意见。按文件路径和 unified diff 的新侧行号验证代码原文。行号错误时，仅当该行文本在文件的新增行中唯一时才重新定位。删除行、位置有歧义、缺少可靠证据等情况只写入整体报告。
+- 整体评论开头是五维评分表，随后仅列非满分项的扣分依据。证据不足时标明具体缺口并暂缓总分。已在行内发表的问题不在主评论中重复，整体或跨 PR 问题、无法定位或行内发布失败的问题才在主评论中说明。复检用问题编号和状态标记变化，后台保留完整证据。
+- 每条行内意见的状态及回执保存在 tasks.inline_json。遇到网络故障，先核查远端回执标记再重试。复检时旧问题只进入汇总复核，不自动关闭讨论。去重依赖本机记录和平台保留标记，不保证识别其他人已发表的相似评论。
+- 每次发送前复核版本。多个 API 写入不具有事务性，发送期间 PR 更新时会停止后续发布，已经发表的意见会保留。行内定位被拒绝时改为汇总展示。首次正式使用前建议在自己维护的 PR 上验证平台的显示位置和账号权限。
+
+## 摘要、增量与评分
+
+在打开的 PR 主讨论区单独评论完整指令。授权范围、并发上限、默认 review 和 recheck 保持不变。
+
+**缓存与隐私**　summary 使用独立临时会话，score 优先读取同版本的完整检视或评分数据。缺少新版结构化依据时，score 在临时会话重新评估，只读取已有问题，不更新主会话或问题状态。缓存按仓库、PR、基线和目标提交、标题、描述与规则版本区分，评分还考虑 PR 接口返回的 CI、合并状态。没有主动监控外部证据文件。需要强制刷新评分时使用完整 recheck。SQL 数据和 Git 缓存仅保存在本机，不要提交或分享。
+
+**扣分追踪**　总分按适用权重折算后一次四舍五入。每个根因只计入一个主要维度，E 编号标记该维度的独立依据，R 编号引用已记录的问题。已发布的行内问题优先展示编号、路径和行号。GitCode 暂不拼接未经验证的网页定位链接。证据不足时保留分项和证据缺口，暂缓总分。
+
+**增量范围**　使用本机 git 和 .review-git/ 下的裸仓库缓存，按 PR 引用抓取最近 64 层历史，验证祖先关系后比较两个提交。不检出文件，不运行 PR 代码，不向 git 传入平台令牌。首次无基线、基线分支变动、非快进、历史或缓存不可用、二进制或超预算差异等情况回退到完整检视，并在评论中注明。正常增量不评分，只有仍在当前 PR 可评论范围的新增行才发到行内。无净变更不调用模型。完整检视及成功覆盖的增量推进基线，失败、过期、跳过文件或未完整覆盖的增量不推进。summary 和 score 不影响基线。
+
+## 升级与排错
+
+升级前停止监听，备份本地配置和 SQLite 数据库。运行 `git pull --ff-only` 和 `python3 deploy.py --check`，再按原模式启动。后台服务需先 bootout，更新后重新生成并加载 plist。不要把整个工作目录上传到仓库。
+
+| 现象 | 检查方法 |
+|---|---|
+| 找不到 Codex 或缺少参数 | 检查 CLI 路径、版本和登录账号。后台与终端应使用同一个用户及 Codex 主目录 |
+| 规则下载或校验失败 | 检查 GitHub 网络，移走损坏的 .review-skills 缓存再运行 `python3 rules.py`，保留锁文件 |
+| HTTP 401、403、404 | 检查令牌有效期、OWNER/REPO、读取权限及组织授权。读取成功但无法回写时检查评论权限 |
+| @ 后没有回复 | 检查当前是否为预览模式、授权 ID、首次扫描时间和评论位置。相同提交重复 review 可改发 recheck |
+| 队列停滞或文件锁冲突 | 查看 `python3 twin.py --publish --status` 和 service.log，确认无重复进程。限流后等待退避结束 |
+| 需要单独的配置或实例 | 使用 `python3 twin.py --config other.json`，自行保护该文件。部署向导仅管理当前项目的 config.json |

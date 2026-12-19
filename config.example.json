@@ -1,0 +1,29 @@
+{
+  "name": "alex-ai",
+  "codex": "auto",
+  "repositories": [
+    {
+      "platform": "github",
+      "repo": "OWNER/REPO",
+      "allowed_ids": [
+        "YOUR_GITHUB_ID"
+      ]
+    },
+    {
+      "platform": "gitcode",
+      "repo": "OWNER/REPO",
+      "allowed_ids": [
+        "YOUR_GITCODE_ID"
+      ]
+    }
+  ],
+  "scheduler": {
+    "max_workers": 4,
+    "poll_interval": 60,
+    "task_timeout": 1200,
+    "max_retries": 3,
+    "retry_delay": 60,
+    "same_pr_concurrency": 1,
+    "deduplicate_commit": true
+  }
+}

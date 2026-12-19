@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "purpose": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "impact": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "purpose",
+    "changes",
+    "impact"
+  ],
+  "additionalProperties": false
+}

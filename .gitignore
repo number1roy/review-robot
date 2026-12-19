@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.sqlite*
+*.log
+*.plist
+*.env
+config*.json
+!config.example.json
+
+.review-git/
+v5-stage/
+.review-skills/
+.venv/
+.DS_Store
+.env.*

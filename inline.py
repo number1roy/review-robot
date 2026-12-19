@@ -1,0 +1,147 @@
+"""Validate review anchors against the pinned diff before proposing a write."""
+import hashlib
+import json
+import re
+from urllib.error import HTTPError
+
+HEADER = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+
+
+def additions(diff):
+    """Commit only complete unified hunks. No context, deletion or truncated anchors."""
+    result = {}
+    for hunk in re.split(r'(?m)(?=^@@ )',diff):
+        lines = hunk.split('\n')
+        header = HEADER.match(lines[0])
+        if not header:
+            continue
+        _, old_count, start, new_count = header.groups()
+        n = int(start)
+        old = new = 0
+        block = {}
+        for row in lines[1:]:
+            if not row or row.startswith('\\ No newline'):
+                continue
+            if row[0] not in '+- ':
+                break
+            if row[0]=='+':
+                block[n] = row[1:].strip()
+            if row[0]!='+':
+                old += 1
+            if row[0]!='-':
+                new += 1
+                n += 1
+        else:
+            if (old,new)==(int(old_count or 1),int(new_count or 1)):
+                result.update(block)
+    return result
+
+
+def anchor(index, finding):
+    lines = index.get(finding['path'],{})
+    code = finding['code'].strip()
+    if finding['side']!='new' or not code:
+        return None
+    if lines.get(finding['line'])==code:
+        return finding['line']
+    matches = [n for n,s in lines.items() if s==code]
+    return matches[0] if len(matches)==1 else None
+
+
+def prepare(files, findings):
+    index = {f['path']: additions(f['diff']) for f in files}
+    texts, plan, seen = [], [], set()
+    for f in findings:
+        if isinstance(f,str):  # Legacy local fixtures only, never anchor free text.
+            texts.append(f)
+            continue
+        path = f['path']
+        line = anchor(index,f)
+        where = path
+        if line:
+            where += f':{line}'
+        elif f['side']=='old' and f['line']>0:
+            where += f":{f['line']}（旧版）"
+        title = f['title'].strip()
+        issue = f"{f['severity']} · {title}"
+        evidence = ' '.join(f['evidence'].split())
+        fix = ' '.join(f['fix'].split())
+        parts = [issue]
+        if evidence and evidence.rstrip('。')!=title.rstrip('。'):
+            parts.append(evidence)
+        if fix:
+            parts.append('建议：'+fix.removeprefix('建议：').removeprefix('建议'))
+        body = '\n'.join(parts)
+        key = (path,line,title)
+        if key in seen:
+            continue
+        seen.add(key)
+        location = f'`{where}` · ' if where else ''
+        texts.append(location+' '.join(parts))
+        if line and title:
+            plan.append(dict(index=len(texts),path=path,line=line,body=body.replace('@','＠'),
+                             code=f['code'].strip(),title=title,severity=f['severity']))
+    return texts,plan
+
+
+def bind(memory, plan):
+    old = memory.previous.get('anchors',{})
+    current = memory.result
+    active = {k:v for k,v in old.items() if k in current['open']}
+    send = []
+    for item in plan:
+        ident = f"R{current['round']}-{item['index']}"
+        location = [item['path'],item['line'],item['code'],item['title']]
+        if any(k in old and (v==location or (v==location[:3] and item['title'] in current['open'][k]))
+               for k,v in active.items()):
+            continue
+        active[ident]=location
+        send.append(dict(item,issue=ident))
+    current['anchors']=active
+    return send
+
+
+def marker(name,cid,item):
+    digest=hashlib.sha256(f"{name}/{cid}/{item['issue']}".encode()).hexdigest()[:24]
+    return f'<!-- review-twin-inline:{digest} -->'
+
+
+def payload(name,cid,item):
+    return (f"**{name} · {item['issue']}** · {item['body']}\n\n"+marker(name,cid,item))
+
+
+def deliver(twin,repo,n,cid,head,base,plan):
+    """Persist each receipt. A retry reconciles uncertain writes before posting."""
+    def save():
+        with twin.db:
+            twin.db.execute('UPDATE tasks SET inline_json=? WHERE repo=? AND cid=?',
+                            (json.dumps(plan,ensure_ascii=False),repo.key,cid))
+    for item in plan:
+        if item.get('state') in ('sent','fallback'):
+            continue
+        body = payload(twin.name,cid,item)
+        if not twin.publish:
+            print(f"[行内预览] {item['path']}:{item['line']}\n{body}",flush=True)
+            continue
+        if item.get('state')=='sending':
+            tag = marker(twin.name,cid,item)
+            found = next((c for c in repo.inline_comments(n) if tag in c['body']),None)
+            if found:
+                item.update(state='sent',receipt=str(found['id']))
+                save()
+                continue
+        if repo.head(n)!=head or repo.snapshot.get('base')!=base:
+            return False
+        item['state']='sending'
+        save()
+        try:
+            receipt=repo.post_inline(n,head,item['path'],item['line'],body)
+            if not receipt.get('id'):
+                raise ValueError('missing inline receipt')
+            item.update(state='sent',receipt=str(receipt['id']))
+        except HTTPError as exc:
+            if exc.code not in (400,403,404,422) or (exc.headers and exc.headers.get('Retry-After')):
+                raise
+            item.update(state='fallback',error=exc.code)
+        save()
+    return True
