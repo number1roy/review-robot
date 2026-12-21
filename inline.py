@@ -90,7 +90,7 @@ def bind(memory, plan):
     active = {k:v for k,v in old.items() if k in current['open']}
     send = []
     for item in plan:
-        ident = f"R{current['round']}-{item['index']}"
+        ident = current.get("ids",{}).get(str(item["index"]),f"R{current['round']}-{item['index']}")
         location = [item['path'],item['line'],item['code'],item['title']]
         if any(k in old and (v==location or (v==location[:3] and item['title'] in current['open'][k]))
                for k,v in active.items()):
@@ -114,7 +114,7 @@ def deliver(twin,repo,n,cid,head,base,plan):
     """Persist each receipt. A retry reconciles uncertain writes before posting."""
     def save():
         with twin.db:
-            twin.db.execute('UPDATE tasks SET inline_json=? WHERE repo=? AND cid=?',
+            twin.db.execute('UPDATE tasks SET inline_json=? WHERE repo=? AND task_id=?',
                             (json.dumps(plan,ensure_ascii=False),repo.key,cid))
     for item in plan:
         if item.get('state') in ('sent','fallback'):

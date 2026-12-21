@@ -5,7 +5,7 @@ from threading import Lock, Event, Barrier
 import time
 import unittest
 from urllib.error import HTTPError
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import agent
 from scheduler import Settings, serve
@@ -116,7 +116,7 @@ class Pool(unittest.TestCase):
         self.t.run=run
         serve(self.t,[self.repo],True)
         self.assertEqual(self.counts(),{'done':3,'duplicate':1})
-        self.assertEqual(sorted(self.repo.posts),[1,1,2])
+        self.assertEqual(sorted(self.repo.posts),[1,1,1,2])
 
     def test_stale_in_queue(self):
         self.repo.requests=[(1,'review')]

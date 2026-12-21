@@ -1,5 +1,9 @@
 # Review Robot | Python >= 3.9 on macOS or Linux (fcntl required)
-# No third-party Python packages. This file is valid for pip install -r requirements.txt.
+# V6 verification workers. The setup wizard installs these into .venv.
+PyYAML==6.0.3
+packaging==25.0
+identify==2.6.12
+tomli==2.2.1
 # Required standard modules include sqlite3, ssl, urllib, fcntl and concurrent.futures.
 #
 # System prerequisites (not installed by pip)

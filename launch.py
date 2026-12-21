@@ -4,7 +4,10 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parent
-args = [sys.executable, str(root / 'twin.py')]
+python = root/'.venv/bin/python'
+if not python.is_file():
+    sys.exit('请先运行 python3 deploy.py --check')
+args = [str(python), str(root / 'twin.py')]
 if sys.argv[1:] == ['--publish']:
     args.append('--publish')
 elif sys.argv[1:]:

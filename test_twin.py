@@ -77,6 +77,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.r.api.call_count,2)
 
     def test_gitcode_no_change(self):
+        self.t.opts['detect_comment_edits']=False
         self.repo('gitcode')
         pr={'number':12,'updated_at':'2020-01-01T00:00:00Z','notes':2}
         self.r.api.side_effect=lambda route,**kw: [pr] if route=='/pulls' else self.api(route,**kw)
@@ -131,7 +132,8 @@ class Flow(unittest.TestCase):
         self.cycle()
         self.cycle()
         self.run.assert_called_once()
-        self.assertEqual(len(self.posts),1)
+        self.assertEqual(len(self.posts),2)
+        self.assertIn('review fresh',self.posts[-1][1])
         self.assertEqual(set(self.t.db.execute('SELECT status FROM tasks')), {('duplicate',),('done',)})
         self.assertEqual(self.run.call_args.args[0]['command'],'review')
         self.assertIn('alex-ai',self.posts[0][1])

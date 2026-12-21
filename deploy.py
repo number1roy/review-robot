@@ -61,6 +61,32 @@ def connect(entry, first):
     print(repo.key, '读取成功，允许触发的用户 ID', entry['allowed_ids'])
 
 
+def environment():
+    import venv
+    from importlib.metadata import version, PackageNotFoundError
+    target=ROOT/'.venv'
+    python=target/'bin'/'python'
+    if not python.exists():
+        venv.create(target,with_pip=True)
+    if Path(sys.prefix).resolve()!=target.resolve():
+        os.execv(str(python),[str(python),str(ROOT/'deploy.py'),*sys.argv[1:]])
+    requirements=ROOT/'requirements.txt'
+    for line in requirements.read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        package,pin=line.split('==')
+        try:
+            if version(package)==pin:
+                continue
+        except PackageNotFoundError:
+            pass
+        env={k:v for k,v in os.environ.items() if k not in ('GITHUB_TOKEN','GITCODE_TOKEN','OPENAI_API_KEY')}
+        subprocess.run([sys.executable,'-m','pip','install','--disable-pip-version-check',
+                        '--only-binary=:all:','-r',str(requirements)],check=True,env=env)
+        break
+    subprocess.run([sys.executable,'-I','-c','import yaml,packaging,identify,tomli'],check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='只准备环境并检查连接')
@@ -71,12 +97,15 @@ def main():
     os.chdir(ROOT)
     if sys.version_info < (3, 9) or not shutil.which('git'):
         raise RuntimeError('需要 Python 3.9+ 和 Git')
+    environment()
+    from options import options
     path = ROOT / 'config.json'
     first = not path.exists()
     cfg = configure() if first else json.loads(path.read_text())
     if not re.fullmatch(r'[\w.-]+', cfg['name']) or not cfg['repositories']:
         raise ValueError('请检查分身名称和仓库列表')
     Settings(**cfg.get('scheduler', {}))
+    options(cfg)
     cli = executable(cfg.get('codex', 'auto'))
     env = {k:v for k,v in os.environ.items() if k not in ('GITHUB_TOKEN','GITCODE_TOKEN')}
     help_text = subprocess.check_output([cli, 'exec', '--help'], text=True, env=env)

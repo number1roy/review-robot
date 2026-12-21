@@ -24,7 +24,17 @@
           "line",
           "code",
           "evidence",
-          "fix"
+          "fix",
+          "category",
+          "trigger",
+          "impact",
+          "root",
+          "value",
+          "verification",
+          "arguments",
+          "introduced_by_pr",
+          "design_conflict",
+          "complex"
         ],
         "properties": {
           "severity": {
@@ -61,6 +71,52 @@
           },
           "fix": {
             "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "none",
+              "python",
+              "yaml",
+              "regex",
+              "reference",
+              "documentation",
+              "precommit",
+              "dependency",
+              "operator"
+            ]
+          },
+          "arguments": {
+            "type": "string"
+          },
+          "introduced_by_pr": {
+            "type": "boolean"
+          },
+          "design_conflict": {
+            "type": "boolean"
+          },
+          "complex": {
+            "type": "boolean"
           }
         }
       }
@@ -126,9 +182,12 @@
           "status": {
             "type": "string",
             "enum": [
-              "fixed",
               "open",
-              "unknown"
+              "fixed",
+              "false_positive",
+              "obsolete",
+              "unknown",
+              "regressed"
             ]
           },
           "evidence": {

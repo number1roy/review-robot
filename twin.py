@@ -1,9 +1,13 @@
 import argparse
+import events
+import context
+from verification.evidence import digest
+from events import command as command
+from options import options
 import copy
 import signal
 from threading import Event
 from scheduler import Settings, backoff, label, serve, throttle
-from datetime import datetime, timezone, timedelta
 import fcntl
 import json
 import logging
@@ -23,24 +27,9 @@ import subprocess
 from platforms import Repo
 
 
-def stamp(instant):
-    return instant.strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
-def parse_time(value):
-    return datetime.fromisoformat(value.replace('Z', '+00:00'))
-
-
-def command(name, body):
-    if body.strip().casefold() == '@' + name.casefold():
-        return 'review'
-    match = re.fullmatch('@' + re.escape(name) + r'[ \t]+(review|recheck|help|incremental|score|summary)',
-                         body.strip(), re.I)
-    return match and match.group(1).lower()
-
-
 class Twin:
-    def __init__(self, path, name, publish=False, run=agent.review, settings=None):
+    def __init__(self, path, name, publish=False, run=agent.review, settings=None, config=None):
+        self.opts = options(config)
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', name):
             raise ValueError('分身名称只能含字母、数字、下划线和短横线')
         self.name, self.publish, self.run = name, publish, run
@@ -62,6 +51,7 @@ class Twin:
                              ('baseline','INTEGER'),('artifact','TEXT'),('artifact_kind','TEXT'),('fingerprint','TEXT')]:
             if column not in columns:
                 self.db.execute(f'ALTER TABLE tasks ADD COLUMN {column} {kind}')
+        events.migrate(self.db)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS cooldown(scope TEXT PRIMARY KEY, until REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS task_queue ON tasks(status,ready);
@@ -70,7 +60,7 @@ class Twin:
             CREATE VIEW IF NOT EXISTS pr_sessions AS
                 SELECT t.repo,t.pr,t.session_id,t.sha,t.completed FROM tasks t
                 WHERE t.rowid=(SELECT rowid FROM tasks WHERE repo=t.repo AND pr=t.pr
-                    AND status='done' AND session_id IS NOT NULL
+                    AND status='done' AND session_id IS NOT NULL AND (cmd NOT IN ('review fresh','incremental') OR baseline=1)
                     ORDER BY completed DESC,rowid DESC LIMIT 1);
             CREATE UNIQUE INDEX IF NOT EXISTS active_pr ON tasks(repo,pr) WHERE status='running';
         """)
@@ -80,49 +70,16 @@ class Twin:
         worker.db = sqlite3.connect(self.path,timeout=15)
         return worker
 
-    def poll(self, repo):
-        now = datetime.now(timezone.utc)
-        with self.db:
-            self.db.execute('INSERT OR IGNORE INTO scans VALUES(?,?,?,?)',
-                            (repo.key, now.isoformat(), stamp(now), '{}'))
-        start, since, raw = self.db.execute('SELECT start,since,cursors FROM scans WHERE repo=?',
-                                             (repo.key,)).fetchone()
-        cursors = json.loads(raw)
-        # No database write lock during network I/O.
-        batch, revisions = [], {}
-        for n, row in repo.scan(since if repo.github else start, cursors):
-            author = str(row['user']['id'])
-            if repo.allowed != {'*'} and author not in repo.allowed:
-                continue
-            cmd = command(self.name, row['body'])
-            if not cmd or parse_time(row['created_at']) < parse_time(start):
-                continue
-            cid = str(row['id'])
-            if self.db.execute('SELECT 1 FROM tasks WHERE repo=? AND cid=?',(repo.key,cid)).fetchone():
-                continue
-            sha, base = row.get('_head'), row.get('_base')
-            if not sha and cmd != 'help':
-                if n not in revisions:
-                    try:
-                        head = repo.head(n)
-                    except HTTPError as exc:
-                        if repo.github and exc.code == 404:
-                            continue
-                        raise
-                    revisions[n] = head, getattr(repo,'snapshot',{}).get('base')
-                sha,base = revisions[n]
-                if not sha:
-                    continue
-            batch.append((parse_time(row['created_at']), (repo.key,cid,n,cmd,author,sha,base)))
-        batch = [item for _,item in sorted(batch,key=lambda x:x[0])]
-        with self.db:
-            self.db.executemany("""INSERT OR IGNORE INTO tasks(repo,cid,pr,cmd,author,sha,base)
-                                   VALUES(?,?,?,?,?,?,?)""",batch)
-            self.db.execute('UPDATE scans SET since=?,cursors=? WHERE repo=?',
-                            (stamp(now - timedelta(seconds=90)), json.dumps(cursors), repo.key))
+    def poll(self,repo):
+        events.poll(self,repo)
 
     def generate(self,repo,n,cmd,head,meta):
         kind='summary' if cmd=='summary' else 'score'
+        meta=dict(meta)
+        if cmd not in ('help','summary') and self.opts['fetch_full_files']:
+            context.common_base(repo,n,meta,head)
+        related=context.lookup(repo,meta,self.opts) if cmd not in ('help','summary') else []
+        meta.update(related_hash=digest(related),policy_hash=digest(self.opts))
         fp=reports.fingerprint(kind,head,meta)
         if cmd=='help':
             return reports.help_text(self.name),None,False,None,None,None
@@ -163,16 +120,23 @@ class Twin:
         memory=None
         if cmd=='score':
             last = self.db.execute('''SELECT review_json FROM tasks WHERE repo=? AND pr=?
-                AND status='done' AND review_json IS NOT NULL ORDER BY completed DESC,rowid DESC LIMIT 1''',
+                AND status='done' AND review_json IS NOT NULL AND (cmd NOT IN ('review fresh','incremental') OR baseline=1) ORDER BY completed DESC,rowid DESC LIMIT 1''',
                 (repo.key,n)).fetchone()
             memory=review_memory.Memory(Path('.'),json.loads(last[0]) if last else {},ephemeral=True)
         elif str(self.path)!=':memory:' or cmd=='incremental':
-            memory=review_memory.Memory.load(self.db,self.path,repo.key,n)
+            memory=review_memory.Memory.load(self.db,self.path,repo.key,n,cmd=='review fresh')
         if since:
             data.update(since=since,files=changes,full_files=files,skipped=0)
+        if memory:
+            memory.opts=self.opts
+        old=memory.previous if memory and not memory.fresh else {}
+        data['context']=context.collect(repo,data,self.opts,old,related)
         token=review_memory.current.set(memory)
         try:
             text=self.run(data)
+            stats=agent.usage.get()
+            if stats is not None:
+                stats.update(data.get('_quality',{}))
         finally:
             review_memory.current.reset(token)
         audit=memory.audit if memory else None
@@ -183,6 +147,10 @@ class Twin:
         if prefix:
             text+='\n\n'+prefix
         advance=not data['skipped'] and not (memory and memory.result.get('incomplete_delta'))
+        if memory and memory.result.get('partial'):
+            advance=False
+        if cmd=='review fresh' and not advance:
+            text+='\n\n本轮覆盖不完整，保留原有效会话和基线。'
         return text,memory,advance,kind if audit else None,fp if audit else None,audit or None
 
     def perform(self, repo, cid, n, cmd, sha, answer):
@@ -197,30 +165,40 @@ class Twin:
             return 'closed'
         meta = getattr(repo, 'snapshot', {})
         base = meta.get('base')
-        previous = self.db.execute('SELECT base FROM tasks WHERE repo=? AND cid=?', key).fetchone()
+        previous = self.db.execute('SELECT base FROM tasks WHERE repo=? AND task_id=?', key).fetchone()
         if sha and previous and previous[0] and previous[0] != base:
             return 'stale'
         logging.info('%s #%s head=%s base=%s CI=%s mergeable=%s',repo.key,n,head,base,meta.get('ci'),meta.get('mergeable'))
+        if not events.current(self,repo,n,cid,cmd):
+            return 'superseded'
         marker = f'<!-- review-twin:{self.name}:{cid} -->'
+        duplicate = bool(answer and '<!-- v6-duplicate -->' in answer)
         if answer and self.publish:
             if any(marker in row['body'] for row in repo.comments(n)):
-                return 'done'
+                return 'duplicate' if duplicate else 'done'
         if sha and head != sha:
             return 'stale'
-        if cmd == 'review' and self.settings.deduplicate_commit:
+        if not answer and cmd == 'review' and self.settings.deduplicate_commit:
             prior = self.db.execute("""SELECT 1 FROM tasks WHERE repo=? AND pr=? AND sha=?
-                AND status='done' AND cmd IN ('review','recheck') LIMIT 1""",
-                (repo.key,n,head)).fetchone()
+                AND status='done' AND (cmd IN ('review','recheck') OR (cmd='review fresh' AND baseline=1))
+                AND base IS ? AND answer NOT LIKE '%未获取到可读差异%' LIMIT 1""",
+                (repo.key,n,head,base)).fetchone()
             if prior:
-                return 'duplicate'
+                if not self.opts['reply_duplicate']:
+                    return 'duplicate'
+                duplicate=True
+                answer=(f'当前版本 `{head[:10]}` 已检视。复核历史问题请发 `@{self.name} recheck`，'
+                        f'从头检视请发 `@{self.name} review fresh`。\n\n<!-- v6-duplicate -->'+marker)
+                with self.db:
+                    self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND task_id=?',(answer,*key))
         plan = []
         if answer:
-            row = self.db.execute('SELECT inline_json FROM tasks WHERE repo=? AND cid=?',key).fetchone()
+            row = self.db.execute('SELECT inline_json FROM tasks WHERE repo=? AND task_id=?',key).fetchone()
             plan = json.loads(row[0] or '[]')
         if not answer:
             memory = None
             with self.db:
-                self.db.execute('UPDATE tasks SET sha=?,base=? WHERE repo=? AND cid=?', (head, base, *key))
+                self.db.execute('UPDATE tasks SET sha=?,base=? WHERE repo=? AND task_id=?', (head, base, *key))
             text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta)
             agent.remaining(1)
             footer = f'{self.name} · `{head[:10]}`'
@@ -230,11 +208,13 @@ class Twin:
                 record = json.dumps(memory.result,ensure_ascii=False) if sid else None
                 plan = memory.inline_plan if memory else []
                 self.db.execute("""UPDATE tasks SET answer=?,session_id=?,review_json=?,inline_json=?,
-                                baseline=?,artifact_kind=?,fingerprint=?,artifact=? WHERE repo=? AND cid=?""",
+                                baseline=?,artifact_kind=?,fingerprint=?,artifact=? WHERE repo=? AND task_id=?""",
                                 (answer,sid,record,json.dumps(plan,ensure_ascii=False),int(advance),kind,fp,
                                  json.dumps(artifact,ensure_ascii=False) if artifact else None,*key))
         if repo.head(n) != head or getattr(repo, 'snapshot', {}).get('base') != base:
             return 'stale'
+        if not events.current(self,repo,n,cid,cmd):
+            return 'superseded'
         if plan:
             if not inline.deliver(self,repo,n,cid,head,base,plan):
                 return 'stale'
@@ -251,12 +231,14 @@ class Twin:
                             content,separator,tail=answer.rpartition(marker)
                         answer=content.rstrip()+'\n\n**未能行内发布**\n'+info+'\n\n'+separator.lstrip()+tail
                         with self.db:
-                            self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND cid=?',(answer,*key))
+                            self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND task_id=?',(answer,*key))
         if self.publish:
+            if plan and not events.current(self,repo,n,cid,cmd):
+                return 'superseded'
             repo.post(n, answer)
         else:
             print(f'[预览] {repo.key} #{n}\n{answer}', flush=True)
-        return 'done'
+        return 'duplicate' if duplicate else 'done'
 
     def claim(self, clients):
         names = ','.join('?' for _ in clients)
@@ -268,20 +250,22 @@ class Twin:
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             row = self.db.execute(f"""
-                SELECT repo,cid,pr,cmd,sha,answer,attempts,author FROM tasks AS t
+                SELECT repo,task_id,pr,cmd,sha,answer,attempts,author FROM tasks AS t
                 WHERE status='pending' AND ready<=? AND repo IN ({names})
                 AND NOT EXISTS (SELECT 1 FROM cooldown WHERE scope IN ('*',t.repo) AND until>?)
                 AND NOT EXISTS (SELECT 1 FROM tasks AS other WHERE other.repo=t.repo
                     AND other.pr=t.pr AND (other.status='running' OR
-                         (other.status='pending' AND other.rowid<t.rowid AND other.sha=t.sha
+                         (other.status='pending' AND other.rowid<t.rowid
                           AND other.cmd!='help' AND t.cmd!='help')))
                 ORDER BY t.rowid LIMIT 1""", (now,*clients,now)).fetchone()
             if row:
                 self.db.execute("""UPDATE tasks SET status='running',started=?,error=NULL
-                                   WHERE repo=? AND cid=?""",(now,*row[:2]))
+                                   WHERE repo=? AND task_id=?""",(now,*row[:2]))
         return row
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
+        stats={'calls':0}
+        meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)
         try:
@@ -299,9 +283,13 @@ class Twin:
             logging.warning('%s #%s %s %s',repo.key,n,error,status)
         finally:
             agent.deadline.reset(token)
+            agent.usage.reset(meter)
         with self.db:
+            if stats['calls'] or 'candidates' in stats:
+                self.db.execute('INSERT OR REPLACE INTO telemetry VALUES(?,?,?)',
+                                (repo.key,cid,json.dumps(stats,ensure_ascii=False)))
             self.db.execute("""UPDATE tasks SET status=?, attempts=attempts+1, ready=?,error=?,completed=?
-                               WHERE repo=? AND cid=?""",(status,ready,error,time.time() if status=='done' else None,repo.key,cid))
+                               WHERE repo=? AND task_id=?""",(status,ready,error,time.time() if status=='done' else None,repo.key,cid))
         logging.info('%s #%s comment=%s %s',repo.key,n,cid,status)
 
     def drain(self, repo):
@@ -356,7 +344,7 @@ def main():
     cli = agent.executable(config.get('codex', 'auto'))
     lock = open(str(state) + '.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    twin = Twin(state, config['name'], args.publish, lambda data: agent.review(data, cli), settings)
+    twin = Twin(state, config['name'], args.publish, lambda data: agent.review(data, cli), settings, config)
     logging.info('%s %s workers=%s', mode, state,settings.max_workers)
     stop = Event()
     signal.signal(signal.SIGTERM,lambda *_: stop.set())

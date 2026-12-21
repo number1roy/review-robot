@@ -120,7 +120,7 @@ def render(data,answer,memory):
         lines.append(note)
     if unrelated:
         lines.append('本轮未涉及：'+'、'.join(unrelated))
-    lines.extend(f"- R{memory.result['round']}-{i} · {text}" for i,text in enumerate(texts,1) if i not in anchored)
+    lines.extend(f"- {memory.result['ids'][str(i)]} · {text}"  for i,text in enumerate(texts,1) if i not in anchored)
     if answer['partial']:
         lines.append('覆盖不完整：'+answer['gap'])
     return '\n\n'.join(lines).replace('@','＠')

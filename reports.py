@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parent
 
 
 def help_text(name):
-    commands=[('', '完整检视、行内意见和评分'),('review','同默认检视'),
+    commands=[('', '完整检视、行内意见和评分'),('review','同默认检视'),('review fresh','从头完整检视，不继承历史会话'),
               ('recheck','强制完整复检，跟踪历史问题'),('summary','总结修改内容和影响'),
               ('incremental','只检视上次成功检视后的净变化，无可靠基线时完整检视'),
               ('score','查看详细得分及扣分依据，不发表行内意见'),('help','查看帮助')]
@@ -20,13 +20,16 @@ def help_text(name):
 def fingerprint(kind,head,meta):
     fields=['base','title','body','base_ref','head_ref','description_hash']
     if kind=='score':
-        fields.extend(['ci','mergeable'])
+        fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
     paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
+        paths.extend([ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend(sorted((ROOT/'verification').rglob('*.py')))
+        paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
         for skill in ('imreview-v2','ascend-op-review'):
             d=skill_folder(skill)
@@ -40,7 +43,7 @@ def fingerprint(kind,head,meta):
 
 def cached(db,key,n,kind,fp):
     row=db.execute("""SELECT artifact FROM tasks WHERE repo=? AND pr=? AND status='done'
-        AND artifact_kind=? AND fingerprint=? ORDER BY completed DESC,rowid DESC LIMIT 1""",
+        AND (cmd!='review fresh' OR baseline=1) AND artifact_kind=? AND fingerprint=? ORDER BY completed DESC,rowid DESC LIMIT 1""",
         (key,n,kind,fp)).fetchone()
     return json.loads(row[0]) if row else None
 
@@ -64,7 +67,7 @@ def audit(dimensions,ratings,memory,points,gaps,standalone):
         if rating['value'] not in ('3','NA'):
             for key in rating.get('refs',[]):
                 if re.fullmatch('N[1-9][0-9]*',key):
-                    key=f"R{memory.result['round']}-{key[1:]}"
+                    key=memory.result.get("ids",{}).get(key[1:],f"R{memory.result['round']}-{key[1:]}")
                 if key in issues and key not in used:
                     refs.append(key)
                     used.add(key)

@@ -25,5 +25,40 @@
     "retry_delay": 60,
     "same_pr_concurrency": 1,
     "deduplicate_commit": true
+  },
+  "review": {
+    "fetch_related_issues": true,
+    "fetch_full_files": true,
+    "max_related_issues": 3,
+    "max_context_files": 10,
+    "max_extra_context_chars": 60000,
+    "independent_verification": true,
+    "verify_severities": [
+      "P0",
+      "P1"
+    ],
+    "max_verification_rounds": 1,
+    "allow_false_positive": true
+  },
+  "quality_gate": {
+    "enabled": true,
+    "suppress_low_value": true,
+    "merge_duplicate_findings": true,
+    "require_material_impact": true,
+    "record_suppressed_findings": true
+  },
+  "local_verification": {
+    "enabled": true,
+    "max_verifications_per_review": 30,
+    "timeout_per_check": 5,
+    "total_timeout": 60,
+    "max_file_size_kb": 512,
+    "allow_untrusted_execution": false,
+    "cache_results": true
+  },
+  "interaction": {
+    "reply_duplicate": true,
+    "detect_comment_edits": true,
+    "comment_lookback_minutes": 30
   }
 }

@@ -40,6 +40,10 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn('resume',cmd)
             out.write_text('{"operators":[],"uncertain":false,"topics":[]}')
             return SimpleNamespace(returncode=0)
+        if 'verify.json' in cmd[cmd.index('--output-schema')+1]:
+            self.assertIn('--ephemeral',cmd)
+            out.write_text(json.dumps(dict(checks=self.response['followup'])))
+            return SimpleNamespace(returncode=0)
         if self.missing and 'resume' in cmd:
             return SimpleNamespace(returncode=1,stdout='',stderr='no rollout found for thread id '+cmd[-2])
         out.write_text(json.dumps(self.response))
@@ -109,7 +113,8 @@ class SessionTest(unittest.TestCase):
         self.run_round()
         row=self.t.db.execute("SELECT answer,review_json FROM tasks WHERE cmd='recheck'").fetchone()
         self.assertIn('待核实',row[0])
-        self.assertIn('R1-1',json.loads(row[1])['open'])
+        self.assertNotIn('R1-1',json.loads(row[1])['open'])
+        self.assertIn('已修复',row[0])
         self.assertIsNone(json.loads(row[1])['score'])
 
     def test_no_fallback_on_limits(self):

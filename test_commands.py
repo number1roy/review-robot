@@ -44,6 +44,8 @@ class Commands(TestCase):
 
     def invoke(self,prompt,path,schema):
         self.calls.append(schema)
+        if schema=='verify.json':
+            return {'checks':[dict(id='R1-1',status='open',evidence='kernel.py:3')]}
         if schema=='summary.json':
             return dict(purpose='purpose',changes=['change'],impact='impact')
         if schema=='route.json':
@@ -171,6 +173,7 @@ class Commands(TestCase):
                 delta.compare(temp,versions[2],versions[1])
 
     def test_incremental_line_and_scope(self):
+        self.reply['ratings'][1].update(value='3',refs=[],details=[],evidence='')
         self.reply.update(findings=[])
         self.send('review')
         invoke=self.invoke

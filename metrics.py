@@ -1,0 +1,57 @@
+"""Read-only quality aggregates. Never print PR bodies or reviewer credentials."""
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+import sqlite3
+
+
+def aggregate(db):
+    stats = Counter()
+    prs = set()
+    for repo, n, raw, history in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json
+        FROM telemetry m JOIN tasks t USING(repo,task_id) WHERE t.status='done'"""):
+        a = json.loads(raw)
+        stats["calls"] += a.get("calls", 0)
+        if not history:
+            continue
+        prs.add((repo, n))
+        stats.update(a.get("counts", {}))
+        for key in ("candidates", "independent", "reversed", "input_tokens", "output_tokens"):
+            stats[key] += a.get(key, 0)
+        for rec in a.get("checks", []):
+            stats["local_ms"] += rec["elapsed_ms"]
+            if rec["finding_id"].startswith("N"):
+                stats["applicable"] += 1
+                stats["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
+        for item in json.loads(history).get("checks", {}).values():
+            stats["history_" + item["status"]] += 1
+
+    def ratio(a, b):
+        return round(a / b, 4) if b else None
+
+    verified = sum(stats["history_" + s] for s in ("open", "fixed", "regressed", "false_positive"))
+    return dict(
+        counts=dict(stats),
+        prs=len(prs),
+        suppressed_rate=ratio(stats["low_value"], stats["candidates"]),
+        local_coverage=ratio(stats["conclusive"], stats["applicable"]),
+        independent_reversal=ratio(stats["reversed"], stats["independent"]),
+        false_positive_rate=ratio(stats["history_false_positive"], verified),
+        fixed_rate=ratio(stats["history_fixed"], verified - stats["history_false_positive"]),
+        findings_per_pr=ratio(stats["publish"], len(prs)),
+        reported_tokens_per_finding=ratio(
+            stats["input_tokens"] + stats["output_tokens"], stats["publish"]
+        )
+        if stats["input_tokens"]
+        else None,
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("database", type=Path)
+    args = parser.parse_args()
+    db = sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)
+    print(json.dumps(aggregate(db), indent=2))

@@ -1,4 +1,4 @@
-# Review Robot · ReviewTwin
+# Review Robot · ReviewTwin V6.2
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
@@ -11,7 +11,7 @@
 | 依赖 | 要求与检查 |
 |---|---|
 | 系统 | macOS 或 Linux，使用普通用户运行。已在 macOS 验证。依赖 Unix 文件锁，原生 Windows 不适用 |
-| Python | 3.9+，执行 `python3 -c "import sqlite3, ssl, fcntl"` 检查标准库。无需安装 pip 包，详见 [requirements.txt](requirements.txt) |
+| Python | 3.9+，执行 `python3 -c "import sqlite3, ssl, fcntl"` 检查标准库。部署向导通过 pip 自动安装固定版本的 PyYAML、packaging、identify 和 tomli，需要 venv 支持，详见 [requirements.txt](requirements.txt) |
 | Git | 建议 2.25+，执行 `git --version`。需要通过 HTTPS 访问 GitHub 以获取项目及检视规则 |
 | Codex | 安装 [Codex CLI](https://github.com/openai/codex)，例如已有 npm 时执行 `npm install -g @openai/codex`，随后 `codex login` 和 `codex login status`。也会查找 macOS ChatGPT 应用内置的 CLI。需要支持结构化输出、临时会话和 exec resume |
 | 平台令牌 | 仅为要监听的平台准备。需读取目标仓库的 PR、文件差异和评论、当前用户 ID。发布模式还需写入 PR 主评论与行内评论。GitHub 可从 [细粒度令牌](https://github.com/settings/personal-access-tokens/new) 选择目标仓库和 Pull requests 权限。GitCode 从个人设置创建私人令牌。尽量限制仓库范围，避免授予推送代码权限 |
@@ -57,8 +57,8 @@ security add-generic-password -U -a review-twin -s review-twin.gitcode -w
 
 ```bash
 python3 rules.py          # 仅安装或校验规则，无需平台令牌
-python3 -m unittest -q    # 规则就绪后可离线运行，无模型调用
-python3 smoke.py          # 可选，虚构差异调用真实 Codex，消耗额度
+ .venv/bin/python -m unittest -q    # 规则就绪后可离线运行，无模型调用
+.venv/bin/python smoke.py          # 可选，虚构差异调用真实 Codex，消耗额度
 ```
 
 ## 命令与行为
@@ -66,19 +66,31 @@ python3 smoke.py          # 可选，虚构差异调用真实 Codex，消耗额�
 | 指令 | 作用 |
 |---|---|
 | `@alex-ai` 或 `@alex-ai review` | 完整检视、行内意见与评分 |
+| `@alex-ai review fresh` | 新会话从头完整检视，成功且覆盖充分才替换基线 |
 | `@alex-ai recheck` | 强制复检，逐项核对历史问题 |
 | `@alex-ai summary` | 总结目的、修改和影响，仅发主评论 |
 | `@alex-ai incremental` | 检视上次成功检视后的净变化，无可靠基线时完整检视 |
 | `@alex-ai score` | 详细评分、扣分依据及关联问题，仅发主评论 |
 | `@alex-ai help` | 显示用法，不调用模型 |
 
-请在打开的 PR 主讨论区新建一条评论，只写完整指令。行内回复和编辑旧评论不保证触发。
+请在打开的 PR 主讨论区新建一条评论，只写完整指令。不监听行内回复。编辑已观察到的主评论可触发新命令，受下方回看窗口限制。
 
 - 默认使用 imreview-v2，专项规则见下文。执行器将其内容和差异经 stdin 传给 Codex，在每个 PR 独立的持久工作目录运行，不检出 PR，不运行 PR 代码，不转发两平台的令牌环境变量。只读沙箱不等同于完整的虚拟机隔离。请仅对可信请求开放。
-- 首次启动按本机时间建立基线，忽略之前的评论。请保持系统时钟准确。GitHub 查询仓库增量评论并重叠 90 秒。GitCode 每轮列出打开的 PR，按更新时间和评论数筛选变动，按 PR 读取倒序评论，遇到已记录的 ID 停止。每 30 分钟复查未变动的 PR，避免仅靠统计字段漏读。轮询默认间隔 60 秒，扫描与检视可同时进行。间隔从每轮扫描结束后计算。活跃 PR 多时可调大 scheduler.poll_interval。
-- 状态保存在配置文件旁的 *.sqlite，包含评分及评论正文，请私密保管。按平台、仓库、评论 ID 去重。首次执行失败后最多重试三次，发布失败复用已生成的结果并检查回执标记。提交改变则记为 stale，重新发指令即可。若平台改写评论标记或延迟可见，网络超时后仍有重复发布可能。
-- 只处理 API 返回的差异，累计上限 60000 个字符，过大或无文本的文件会跳过。平台自身截断可能无法识别。没有完整仓库上下文，评分仅供参考。合入建议仅供参考，不调用批准、拒绝或合并接口。
-- `python3 -m unittest -v` 中故意模拟超时，出现 TimeoutError 警告且最终 OK 为正常。排查任务可运行 `sqlite3 config.live.sqlite 'select repo,pr,cmd,status,attempts from tasks order by rowid desc limit 20;'`。
+- 首次启动按本机时间建立基线，忽略之前的评论。请保持系统时钟准确。GitHub 查询仓库增量评论并重叠 90 秒。GitCode 每轮列出打开的 PR，按更新时间和评论数筛选变动，按 PR 读取倒序评论，扫至已记录 ID 后按需回看近期评论。每 30 分钟复查未变动的 PR，避免仅靠统计字段漏读。轮询默认间隔 60 秒，扫描与检视可同时进行。间隔从每轮扫描结束后计算。活跃 PR 多时可调大 scheduler.poll_interval。
+- 状态保存在配置文件旁的 *.sqlite，包含评分及评论正文，请私密保管。按仓库、原评论 ID 和标准化命令去重。首次执行失败后最多重试三次，发布失败复用已生成的结果并检查回执标记。提交改变则记为 stale，重新发指令即可。若平台改写评论标记或延迟可见，网络超时后仍有重复发布可能。
+- 检视 API 返回的差异并按需补充上下文，累计上限 60000 个字符，过大或无文本的文件会跳过。平台自身截断可能无法识别。没有完整仓库上下文，评分仅供参考。合入建议仅供参考，不调用批准、拒绝或合并接口。
+- `.venv/bin/python -m unittest -v` 中故意模拟超时，出现 TimeoutError 警告且最终 OK 为正常。排查任务可运行 `sqlite3 config.live.sqlite 'select repo,pr,cmd,status,attempts from tasks order by rowid desc limit 20;'`。
+
+## V6 检视与证据
+
+- `review fresh` 先在新工作目录和新会话完成独立检视，再比对历史根因。未重现的旧问题保留为待核实，需用 `recheck` 逐项复核。覆盖不足、过期和失败的 fresh 不切换活动线程。未更改的普通请求收到一条本地提示，不消耗模型额度。
+- `open`、`regressed`、`unknown` 继续跟踪，`fixed`、`false_positive`、`obsolete` 分别标记修复、撤销和失效。每轮记录存于 tasks.review_json，不自动删除旧评论。评分仅引用有效问题或具体独立缺口。
+- 质量规则和独立反证规则随项目发布。结构化候选必须说明根因、触发条件、影响及证据。无影响的风格建议和无关存量问题不发表。高风险、复杂或证据冲突项合并成一次额外的临时 Codex 复核。默认最多 4 个并发任务，同 PR 串行。
+- V6 会把同仓库关联 Issue、PR 说明、必要的修改前后文件和相关测试片段发给已登录 Codex。确保允许处理这些内容。默认最多 3 条关联记录、10 个文件版本与 60,000 字符额外源码。遇到未取得的合并基点，目标分支内容只作参考。元数据不能证明目标版本执行了测试。
+- 本地验证器使用只读文件内容，在独立限时的 Python 进程检查 YAML/JSON、正则、pre-commit 匹配、Python AST、路径引用、简单依赖约束、文档声明和算子算术契约。模型无法指定执行命令。未确认的路径、动态调用、复杂依赖、目标设备性能和线上 CI 留作待核实。默认单次 5 秒、每轮最多 30 次及 60 秒、单文件 512 KiB。缓存限进程内，重启清空。
+- `config.example.json` 中的 review、interaction、quality_gate、local_verification 为缺省值。V5 用户可保留原配置，按需覆盖。可将 `interaction.detect_comment_edits` 或 `interaction.reply_duplicate` 设为 false。V6 不支持开启不可信代码执行。
+- GitHub 按更新时间查询。GitCode 对近 30 分钟活跃 PR 回看首屏，每轮额外轮转 4 个较冷的 PR，长讨论轮转第 2–10 页。编辑窗口由 `comment_lookback_minutes` 控制。首次开启不回放历史编辑，空白与大小写变化、已经执行的同一语义不重放。修改为另一条合法命令可产生新任务。编辑后旧排队任务会再次检查权限和当前内容，失效记为 superseded。漏过窗口、平台排序或分页上限时请另发主评论。
+- 执行 `.venv/bin/python metrics.py config.live.sqlite` 查看本地统计，含过滤原因、验证覆盖、复核反转、历史状态和可获得的 Token 数据。比例分母为零时返回 null，平台讨论是否标记解决需另查平台。统计从升级后开始。`.venv/bin/python smoke_fresh.py` 可选执行三次真实模型预览，不访问仓库，消耗模型额度。
 
 ## 可选后台启动
 
@@ -114,9 +126,9 @@ launchctl bootstrap "gui/$(id -u)" "$plist"
 | max_retries | 3 | 首次失败后的重试次数 |
 | retry_delay | 60 | 第一次退避秒数，之后依次 120、240 秒 |
 | same_pr_concurrency | 1 | 同仓库同 PR 强制互斥，固定为 1 |
-| deduplicate_commit | true | 同 PR 同一 head 已检视成功时跳过普通重复请求。需要重新检视或只有基线变化时使用 recheck |
+| deduplicate_commit | true | 同一 PR、head、base 的普通重复请求回复使用提示。强制执行用 recheck 或 review fresh |
 
-- 运行 `python3 twin.py --status` 查看预览队列，`python3 twin.py --publish --status` 只读查看正式队列。显示各状态总数和最多 100 条任务，优先展示排队和执行中任务，不会发评论。
+- 运行 `.venv/bin/python twin.py --status` 查看预览队列，`.venv/bin/python twin.py --publish --status` 只读查看正式队列。显示各状态总数和最多 100 条任务，优先展示排队和执行中任务，不会发评论。
 - pending 为等待执行或退避，running 为执行中，done 为完成，failed 为重试耗尽，duplicate 为重复提交，stale 为版本变化，unauthorized 为不再授权。队列启动时恢复上次异常退出的 running 任务。未保存结果的任务可能重新推理。已保存结果的任务优先检查远端回执，避免重复发布。
 - 入队时记录扫描时看到的版本。过期任务启动时跳过，执行中版本改变则在回写前丢弃结果，不会强行中断正在进行的推理。GitCode 429 暂停该仓库新任务，识别到 Codex 限流则暂停新任务领取。已启动任务继续。
 - 常驻模式按时间自动重试。`--once` 只执行本轮到期的任务，保留延期重试，不原地等待。Ctrl+C 停止领取任务并等待当前任务完成。避免同时运行预览和正式进程，二者拥有独立队列和并发额度。
@@ -124,10 +136,10 @@ launchctl bootstrap "gui/$(id -u)" "$plist"
 ## 会话与复检
 
 - 正式检视（含本地预览）使用持久 Codex 线程。算子分类仍使用临时线程。预览、正式发布按各自 SQLite 文件隔离。工作目录位于 `config.preview.sqlite.work/` 或 `config.live.sqlite.work/` 下，按仓库和 PR 分开。会话正文由 Codex 保存在 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`），里面可能包含 PR 正文、差异和模型输出，请按源代码的保密要求管理。不要共享整个运行目录。
-- 首次有效检视成功后保存会话 ID。普通检视遇到新提交，或显式发送 `@alex-ai recheck`，均按本 PR 的 UUID 续接。每次重新读取差异、判断算子范围。相同提交仍需 recheck 才能强制复检。旧版临时会话无法恢复，首次使用持久模式时建立新记录。
+- 首次有效检视成功后保存会话 ID。普通检视遇到新提交，或显式发送 `@alex-ai recheck`，均按本 PR 的 UUID 续接。每次重新读取差异、判断算子范围。相同提交可用 recheck 或 review fresh 强制执行。旧版临时会话无法恢复，首次使用持久模式时建立新记录。
 - 只有状态为 done 的正式评审结果会成为后续基线。若恢复时 Codex 明确报告找不到记录，会用已保存的上轮问题和本轮差异创建新线程。网络错误、限流和 ID 不匹配不会触发静默换号。手动交流或过期轮次可能出现在模型上下文中，但程序选择的评分与问题清单只来自本地已完成任务。
 - 问题按首次出现轮次编号，未关闭的问题延续到下轮。缺少复核证据时保持待核实。只有两轮均有总分且适用维度相同时才展示分差。分差是静态检视建议，不能代表设备验证结果。
-- `python3 smoke_session.py` 以虚构 PR 执行两次真实 Codex 检视并验证重启后会话复用，消耗模型额度，测试会话会保存在本机，不访问 GitCode。
+- `.venv/bin/python smoke_session.py` 以虚构 PR 执行两次真实 Codex 检视并验证重启后会话复用，消耗模型额度，测试会话会保存在本机，不访问 GitCode。
 
 ### 手动继续会话
 
@@ -165,7 +177,20 @@ sqlite3 -readonly config.live.sqlite "SELECT sha,answer FROM tasks WHERE repo='g
 
 ## 升级与排错
 
-升级前停止监听，备份本地配置和 SQLite 数据库。运行 `git pull --ff-only` 和 `python3 deploy.py --check`，再按原模式启动。后台服务需先 bootout，更新后重新生成并加载 plist。不要把整个工作目录上传到仓库。
+升级前先等待运行中的任务结束并停止监听。V6 首次启动会事务迁移任务表，保留原 cid、会话和发布回执，使用 task_id 区分编辑后的任务。请在仓库外备份旧代码版本、配置与两套状态文件，SQLite 需使用在线备份接口或完全停止服务后备份。
+
+```bash
+umask 077
+backup=$(mktemp -d "$HOME/review-backup.XXXXXX")
+cp config.json "$backup/"
+for db in config.live.sqlite config.preview.sqlite; do
+  if test -f "$db"; then sqlite3 "$db" ".backup '$backup/$db'"; fi
+done
+```
+
+回滚前停止服务并单独保留升级后状态。用旧程序和备份库在新目录恢复，核对升级期间新增的任务与已发布回执，避免重放。切勿让旧程序直接写入 V6 数据库。旧的 launchd 配置需通过 launch.py 重新生成，使用项目虚拟环境。
+
+运行 `git pull --ff-only` 和 `python3 deploy.py --check`，再按原模式启动。后台服务需先 bootout，更新后重新生成并加载 plist。不要把整个工作目录上传到仓库。
 
 | 现象 | 检查方法 |
 |---|---|
@@ -173,5 +198,5 @@ sqlite3 -readonly config.live.sqlite "SELECT sha,answer FROM tasks WHERE repo='g
 | 规则下载或校验失败 | 检查 GitHub 网络，移走损坏的 .review-skills 缓存再运行 `python3 rules.py`，保留锁文件 |
 | HTTP 401、403、404 | 检查令牌有效期、OWNER/REPO、读取权限及组织授权。读取成功但无法回写时检查评论权限 |
 | @ 后没有回复 | 检查当前是否为预览模式、授权 ID、首次扫描时间和评论位置。相同提交重复 review 可改发 recheck |
-| 队列停滞或文件锁冲突 | 查看 `python3 twin.py --publish --status` 和 service.log，确认无重复进程。限流后等待退避结束 |
-| 需要单独的配置或实例 | 使用 `python3 twin.py --config other.json`，自行保护该文件。部署向导仅管理当前项目的 config.json |
+| 队列停滞或文件锁冲突 | 查看 `.venv/bin/python twin.py --publish --status` 和 service.log，确认无重复进程。限流后等待退避结束 |
+| 需要单独的配置或实例 | 使用 `.venv/bin/python twin.py --config other.json`，自行保护该文件。部署向导仅管理当前项目的 config.json |

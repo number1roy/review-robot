@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -64,6 +63,8 @@ class Delivery(TestCase):
         def invoke(prompt,path,schema):
             if schema=='route.json':
                 return dict(operators=[],uncertain=False,topics=[])
+            if schema=='verify.json':
+                return dict(checks=self.reply['followup'])
             agent.review_memory.current.get().sid='00000000-0000-0000-0000-000000000001'
             return self.reply
         self.run=Mock(side_effect=agent.review)

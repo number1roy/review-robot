@@ -86,7 +86,13 @@ class Repo:
             for row in self.pages('/issues/comments', since=since, sort='updated', direction='asc'):
                 yield int(row['issue_url'].rsplit('/', 1)[-1]), row
         else:
-            for pr in self.pages('/pulls', state='open'):
+            pulls = list(self.pages('/pulls', state='open'))
+            window=cursors.get('window',0)
+            offset=cursors.get('rotate',0) % max(1,len(pulls))
+            # Revisit even when GitCode keeps both timestamp and note count unchanged.
+            cold={p['number'] for p in (pulls+pulls)[offset:offset+4]} if window else set()
+            cursors['rotate']=offset+4
+            for pr in pulls:
                 n = int(pr['number'])
                 key = str(n)
                 last = cursors.get(key)
@@ -96,27 +102,48 @@ class Repo:
                 stamp = pr.get('updated_at')
                 count = pr.get('notes')
                 now = int(time.time())
+                active=stamp and datetime.fromisoformat(stamp.replace('Z','+00:00')).timestamp() >= now-window
+                revisit = bool(window and (last or meta) and (active or pr['number'] in cold))
                 if stamp and isinstance(count, int):
-                    if (meta.get('stamp') == stamp and meta.get('count') == count
+                    if (not revisit and meta.get('stamp') == stamp and meta.get('count') == count
                             and 0 <= now - meta['checked'] < 1800):
                         continue
                     cursors[meta_key] = dict(stamp=stamp, count=count, checked=now)
                     if not meta and not last and datetime.fromisoformat(stamp.replace('Z','+00:00')) < datetime.fromisoformat(since.replace('Z','+00:00')):
                         continue
+                reached=False
                 for i, row in enumerate(self.comments(n)):
                     cid = str(row['id'])
                     if i == 0:
                         cursors[key] = cid
                     if cid == last:
+                        reached=True
+                    if reached and not revisit:
                         break
-                    if not last and datetime.fromisoformat(row['created_at'].replace('Z', '+00:00')) < datetime.fromisoformat(since.replace('Z', '+00:00')):
+                    if not last and not revisit and datetime.fromisoformat(row['created_at'].replace('Z', '+00:00')) < datetime.fromisoformat(since.replace('Z', '+00:00')):
                         break
-                    yield n, dict(row, _head=(pr.get('head') or {}).get('sha'),
+                    yield n, dict(row, _revisit=reached or (revisit and not last), _head=(pr.get('head') or {}).get('sha'),
                                   _base=(pr.get('base') or {}).get('sha'))
+
+                    if revisit and (reached or not last) and i>=99:
+                        break
+
+                if revisit and isinstance(count,int) and count>100:
+                    cursor='page:'+key
+                    page=cursors.get(cursor,2)
+                    rows=self.api(self.route(n),direction='desc',comment_type='pr_comment',page=page,per_page=100)
+                    cursors[cursor]=page+1 if len(rows)==100 and page<10 else 2
+                    for row in rows:
+                        yield n,dict(row,_revisit=True,_head=(pr.get('head') or {}).get('sha'),_base=(pr.get('base') or {}).get('sha'))
+
+    def current_comment(self,n,cid):
+        return next((r for r in self.comments(n) if str(r['id'])==cid),None)
 
     def head(self, n):
         pr = self.api('/pulls/%d' % n)
         self.snapshot = {
+            'merge_base': (pr.get('diff_refs') or {}).get('base_sha'),
+            'source_repo': ((pr.get('head') or {}).get('repo') or {}).get('full_name'),
             'base': (pr.get('base') or {}).get('sha'),
             'base_ref': (pr.get('base') or {}).get('ref'),
             'head_ref': (pr.get('head') or {}).get('ref'),
