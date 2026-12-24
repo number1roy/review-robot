@@ -4,6 +4,8 @@
 
 `alex-ai` 是可自行命名的命令前缀。平台显示的实际评论作者是令牌所属账号。无需注册同名账号，也无需平台将 @ 识别为有效用户。
 
+[English](README_EN.md) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [架构](docs/architecture.md) · [开发路线](ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
+
 ## 快速部署
 
 ### 1. 准备环境
@@ -19,7 +21,7 @@
 ### 2. 启动向导
 
 ```bash
-git clone https://github.com/number1roy/review-robot.git
+git clone --branch v6.2.2 https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py
 ```
@@ -57,7 +59,7 @@ security add-generic-password -U -a review-twin -s review-twin.gitcode -w
 
 ```bash
 python3 rules.py          # 仅安装或校验规则，无需平台令牌
- .venv/bin/python -m unittest -q    # 规则就绪后可离线运行，无模型调用
+.venv/bin/python -m unittest -q    # 规则就绪后可离线运行，无模型调用
 .venv/bin/python smoke.py          # 可选，虚构差异调用真实 Codex，消耗额度
 ```
 
@@ -177,20 +179,7 @@ sqlite3 -readonly config.live.sqlite "SELECT sha,answer FROM tasks WHERE repo='g
 
 ## 升级与排错
 
-升级前先等待运行中的任务结束并停止监听。V6 首次启动会事务迁移任务表，保留原 cid、会话和发布回执，使用 task_id 区分编辑后的任务。请在仓库外备份旧代码版本、配置与两套状态文件，SQLite 需使用在线备份接口或完全停止服务后备份。
-
-```bash
-umask 077
-backup=$(mktemp -d "$HOME/review-backup.XXXXXX")
-cp config.json "$backup/"
-for db in config.live.sqlite config.preview.sqlite; do
-  if test -f "$db"; then sqlite3 "$db" ".backup '$backup/$db'"; fi
-done
-```
-
-回滚前停止服务并单独保留升级后状态。用旧程序和备份库在新目录恢复，核对升级期间新增的任务与已发布回执，避免重放。切勿让旧程序直接写入 V6 数据库。旧的 launchd 配置需通过 launch.py 重新生成，使用项目虚拟环境。
-
-运行 `git pull --ff-only` 和 `python3 deploy.py --check`，再按原模式启动。后台服务需先 bootout，更新后重新生成并加载 plist。不要把整个工作目录上传到仓库。
+升级前先阅读[升级和回滚操作](docs/upgrade.md)。按标签安装的目录处于固定版本，升级时明确指定新标签。不要让两个实例同时监听同一仓库并回写。V5 旧库首次启动会自动迁移，请先备份。
 
 | 现象 | 检查方法 |
 |---|---|
