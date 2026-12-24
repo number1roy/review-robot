@@ -13,7 +13,8 @@
         "required": [
           "id",
           "status",
-          "evidence"
+          "evidence",
+          "local_relation"
         ],
         "properties": {
           "id": {
@@ -32,6 +33,15 @@
           },
           "evidence": {
             "type": "string"
+          },
+          "local_relation": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "unrelated",
+              "uncertain",
+              "none"
+            ]
           }
         }
       }

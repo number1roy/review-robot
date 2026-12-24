@@ -85,7 +85,8 @@ class Memory:
             reason=' '.join(proof.split())[:140] if proof else '本轮没有独立确认该项'
             lines.append(f'{key} {labels[status]} · {reason}')
         for i,text in enumerate(answer['findings'],1):
-            key=answer.get('regressions',{}).get(str(i),f'R{cycle}-{i}')
+            prefix='T' if self.ephemeral else 'R'
+            key=answer.get('regressions',{}).get(str(i),f'{prefix}{cycle}-{i}')
             ids[str(i)]=key
             if key in archive:
                 archive.pop(key)

@@ -14,7 +14,7 @@ def help_text(name):
               ('incremental','只检视上次成功检视后的净变化，无可靠基线时完整检视'),
               ('score','查看详细得分及扣分依据，不发表行内意见'),('help','查看帮助')]
     return '| 指令 | 功能 |\n|---|---|\n'+'\n'.join(
-        f"| `@{name}{' '+cmd if cmd else ''}` | {desc} |" for cmd,desc in commands)
+        f"| `@{name}{' '+cmd if cmd else ''}` | {desc} |" for cmd,desc in commands) + "\n\n请优先新发主评论。编辑仅在启用回看且未超出窗口时可能触发，同一评论的相同命令不会重复执行。"
 
 
 def fingerprint(kind,head,meta):
@@ -74,16 +74,17 @@ def audit(dimensions,ratings,memory,points,gaps,standalone):
         rows.append(dict(label=label,weight=weight,value=rating['value'],refs=refs,
                          details=rating.get('details') or [rating['evidence']]))
     return dict(rows=rows,points=points,gaps=gaps,issues=issues,
-                prefix=f"R{memory.result['round']}-" if standalone else '')
+                origins=memory.previous.get("origins",{}),
+                prefix=f"T{memory.result['round']}-" if standalone else '')
 
 
 def receipts(db,key,n):
     found={}
-    for (raw,) in db.execute("""SELECT inline_json FROM tasks WHERE repo=? AND pr=?
+    for task,sha,raw in db.execute("""SELECT task_id,sha,inline_json FROM tasks WHERE repo=? AND pr=?
              AND status='done' AND inline_json IS NOT NULL ORDER BY completed""",(key,n)):
         for item in json.loads(raw):
             if item.get('state')=='sent':
-                found[item['issue']]=item
+                found[(task,sha,item['issue'])]=item
     return found
 
 
@@ -110,7 +111,9 @@ def score(db,key,n,report,fp):
         for j,detail in enumerate(row['details'],1):
             block.append(f'- E{i}-{j} · {detail}')
         for ref in row['refs']:
-            item=links.get(ref)
+            temporary=report['prefix'] and ref.startswith(report['prefix'])
+            origin=report.get('origins',{}).get(ref)
+            item=links.get((*origin,ref)) if origin and not temporary else None
             if item:
                 receipt=item['receipt']
                 ident=f'[{ref}](https://github.com/{key.split(":",1)[1]}/pull/{n}#discussion_r{receipt})' if key.startswith('github:') and receipt.isdigit() else ref

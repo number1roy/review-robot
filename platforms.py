@@ -142,6 +142,7 @@ class Repo:
     def head(self, n):
         pr = self.api('/pulls/%d' % n)
         self.snapshot = {
+            'changed_files': pr.get('changed_files',pr.get('changes_count')),
             'merge_base': (pr.get('diff_refs') or {}).get('base_sha'),
             'source_repo': ((pr.get('head') or {}).get('repo') or {}).get('full_name'),
             'base': (pr.get('base') or {}).get('sha'),
@@ -164,11 +165,17 @@ class Repo:
             if isinstance(patch, dict):
                 patch = patch.get('diff')
             patch = patch or row.get('diff')
-            if not patch or len(patch) > budget or row.get('too_large') in (1, '1'):
+            if (not patch or len(patch) > budget or row.get('too_large') in (1, '1')
+                    or row.get('truncated') in (1,'1','true')):
                 skipped += 1
                 continue
             files.append({'path':row.get('filename') or row.get('new_path'), 'diff':patch})
             budget -= len(patch)
+        expected = getattr(self,'snapshot',{}).get('changed_files')
+        if str(expected).isdigit():
+            skipped = max(skipped, int(expected)-len(files))
+        elif expected and str(expected).endswith('+'):
+            skipped += 1
         return files, skipped
 
     def post(self, n, body):

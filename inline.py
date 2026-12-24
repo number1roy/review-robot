@@ -72,10 +72,12 @@ def prepare(files, findings):
         if fix:
             parts.append('建议：'+fix.removeprefix('建议：').removeprefix('建议'))
         body = '\n'.join(parts)
-        key = (path,line,title)
-        if key in seen:
-            continue
-        seen.add(key)
+        # Structured findings have already been deduplicated and numbered.
+        if "root" not in f:
+            key = (path,line,title)
+            if key in seen:
+                continue
+            seen.add(key)
         location = f'`{where}` · ' if where else ''
         texts.append(location+' '.join(parts))
         if line and title:
@@ -92,7 +94,7 @@ def bind(memory, plan):
     for item in plan:
         ident = current.get("ids",{}).get(str(item["index"]),f"R{current['round']}-{item['index']}")
         location = [item['path'],item['line'],item['code'],item['title']]
-        if any(k in old and (v==location or (v==location[:3] and item['title'] in current['open'][k]))
+        if not current.get("roots") and any(k in old and (v==location or (v==location[:3] and item['title'] in current['open'][k]))
                for k,v in active.items()):
             continue
         active[ident]=location
@@ -110,7 +112,7 @@ def payload(name,cid,item):
     return (f"**{name} · {item['issue']}** · {item['body']}\n\n"+marker(name,cid,item))
 
 
-def deliver(twin,repo,n,cid,head,base,plan):
+def deliver(twin,repo,n,cid,head,base,plan,current=None):
     """Persist each receipt. A retry reconciles uncertain writes before posting."""
     def save():
         with twin.db:
@@ -132,6 +134,8 @@ def deliver(twin,repo,n,cid,head,base,plan):
                 continue
         if repo.head(n)!=head or repo.snapshot.get('base')!=base:
             return False
+        if current and not current():
+            return None
         item['state']='sending'
         save()
         try:

@@ -197,7 +197,7 @@ def collect(repo, data, opts, old, related):
     for p in choices:
         add(p, "head")
         if p in ctx["head"] and p.endswith(".py"):
-            imports = re.findall(r"(?m)^(?:from|import) ([a-zA-Z_][.\\w]+)", ctx["head"][p])
+            imports = re.findall(r"(?m)^(?:from|import) ([a-zA-Z_]\w*(?:\.\w+)*)", ctx["head"][p])
             for name in imports[:8]:
                 source = name.replace(".", "/") + ".py"
                 if source in index:

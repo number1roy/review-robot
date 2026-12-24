@@ -180,7 +180,8 @@ class Twin:
             return 'stale'
         if not answer and cmd == 'review' and self.settings.deduplicate_commit:
             prior = self.db.execute("""SELECT 1 FROM tasks WHERE repo=? AND pr=? AND sha=?
-                AND status='done' AND (cmd IN ('review','recheck') OR (cmd='review fresh' AND baseline=1))
+                AND status='done' AND cmd IN ('review','recheck','review fresh')
+                AND (baseline=1 OR (baseline IS NULL AND cmd!='review fresh' AND review_json IS NOT NULL))
                 AND base IS ? AND answer NOT LIKE '%未获取到可读差异%' LIMIT 1""",
                 (repo.key,n,head,base)).fetchone()
             if prior:
@@ -205,8 +206,15 @@ class Twin:
             answer = f'{text}\n\n{footer}\n\n{marker}'
             with self.db:
                 sid = memory.sid if memory and memory.result else None
-                record = json.dumps(memory.result,ensure_ascii=False) if sid else None
                 plan = memory.inline_plan if memory else []
+                if sid:
+                    origins={k:v for k,v in memory.previous.get("origins",{}).items()
+                             if k in memory.result["open"]}
+                    origins.update({item["issue"]:[cid,head] for item in plan})
+                    memory.result["origins"]=origins
+                    if artifact:
+                        artifact["origins"]=origins
+                record = json.dumps(memory.result,ensure_ascii=False) if sid else None
                 self.db.execute("""UPDATE tasks SET answer=?,session_id=?,review_json=?,inline_json=?,
                                 baseline=?,artifact_kind=?,fingerprint=?,artifact=? WHERE repo=? AND task_id=?""",
                                 (answer,sid,record,json.dumps(plan,ensure_ascii=False),int(advance),kind,fp,
@@ -216,7 +224,11 @@ class Twin:
         if not events.current(self,repo,n,cid,cmd):
             return 'superseded'
         if plan:
-            if not inline.deliver(self,repo,n,cid,head,base,plan):
+            delivered = inline.deliver(self,repo,n,cid,head,base,plan,
+                                       lambda: events.current(self,repo,n,cid,cmd))
+            if delivered is None:
+                return 'superseded'
+            if not delivered:
                 return 'stale'
             if self.publish:
                 if repo.head(n)!=head or repo.snapshot.get('base')!=base:

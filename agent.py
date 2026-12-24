@@ -277,7 +277,16 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if incremental:
         if uncertain:
             answer.update(partial=True,gap='部分算子归属待核实')
-        return delta.render(data,answer,memory)
-    if uncertain:
-        answer['gap']='部分算子变更的归属尚未确定。'
-    return render(answer,uncertain or data.get('skipped',0),data)
+        text=delta.render(data,answer,memory)
+    else:
+        if uncertain:
+            answer['gap']='部分算子变更的归属尚未确定。'
+        text=render(answer,uncertain or data.get('skipped',0),data)
+    if memory and opts['local_enabled']:
+        active=memory.result['anchors']
+        prior=memory.previous.get('symbols',{})
+        # Never infer a legacy symbol from an old line number on a later revision.
+        fresh={item['issue']:active[item['issue']] for item in memory.inline_plan}
+        memory.result['symbols']={k:v for k,v in prior.items() if k in active}
+        memory.result['symbols'].update(engine.capture_symbols(fresh,{}))
+    return text
