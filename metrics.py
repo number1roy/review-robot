@@ -7,16 +7,37 @@ from pathlib import Path
 import sqlite3
 
 
-def aggregate(db):
+def aggregate(db, version=None):
     stats = Counter()
     prs = set()
     validators = {}
     grades = Counter()
     latency = []
-    for repo, n, raw, history in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json
+    versions = Counter()
+    for (
+        repo,
+        n,
+        raw,
+        history,
+        cmd,
+    ) in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json,t.cmd
         FROM telemetry m JOIN tasks t USING(repo,task_id) WHERE t.status='done'"""):
         a = json.loads(raw)
+        release = a.get("version", "legacy")
+        if version and release != version:
+            continue
+        versions[release] += 1
         stats["calls"] += a.get("calls", 0)
+        stats["cache_hits"] += a.get("cache_hits", 0)
+        if (
+            cmd in ("review", "review fresh", "recheck")
+            and (history or a.get("coverage") == "D")
+            and not a.get("focused")
+        ):
+            stats["full_reviews"] += 1
+            stats["full_scores"] += int(
+                bool(history and json.loads(history).get("score") is not None)
+            )
         if a.get("coverage"):
             grades[a["coverage"]] += 1
         if not history:
@@ -73,7 +94,14 @@ def aggregate(db):
         prs=len(prs),
         coverage=dict(grades),
         validators=validators,
-        score_rate=ratio(stats["scored"], stats["reviews"]),
+        versions=dict(versions),
+        score_rate=ratio(stats["full_scores"], stats["full_reviews"]),
+        duplicate_candidate_rate=ratio(stats["merged"], stats["candidates"]),
+        tokens_per_review=ratio(
+            stats["input_tokens"] + stats["output_tokens"], stats["reviews"]
+        )
+        if stats["input_tokens"]
+        else None,
         p95_ms=sorted(latency)[(95 * len(latency) - 1) // 100] if latency else None,
         suppressed_rate=ratio(stats["low_value"], stats["candidates"]),
         local_coverage=ratio(stats["conclusive"], stats["applicable"]),
@@ -94,6 +122,7 @@ def aggregate(db):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("database", type=Path)
+    parser.add_argument("--version")
     args = parser.parse_args()
     db = sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)
-    print(json.dumps(aggregate(db), indent=2))
+    print(json.dumps(aggregate(db, args.version), indent=2))

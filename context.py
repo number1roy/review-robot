@@ -245,6 +245,12 @@ def collect(repo, data, opts, old, related):
     data["_supplement"] = supplement
 
     attempted = set()
+    # Historical anchors and changed hunks supply line numbers even without a symbol name.
+    locations = {a[0]: a[1] for a in old.get("anchors", {}).values() if len(a) > 1}
+    for f in data["files"]:
+        hit = re.search(r"(?m)^@@ -[0-9,]+ \+(\d+)", f["diff"])
+        if hit:
+            locations.setdefault(f["path"], int(hit[1]))
 
     def add(p, side):
         nonlocal left, count
@@ -269,6 +275,16 @@ def collect(repo, data, opts, old, related):
             )
             if len(text) > left:
                 ctx["unavailable"].append([side, p, "budget"])
+                if p in locations and side == "head":
+                    start = max(0, locations[p] - 16)
+                    window = "".join(text.splitlines(keepends=True)[start:])[
+                        : min(left, 6000)
+                    ]
+                    if window:
+                        ctx.setdefault("fragments", []).append(
+                            dict(path=p, side=side, start=start + 1, text=window)
+                        )
+                        left -= len(window)
                 return
             ctx[side][p] = text
             left -= len(text)

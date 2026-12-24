@@ -59,6 +59,7 @@ def requests(files, changes, operators):
                             )
         if "requirements" in path and path.endswith(".txt"):
             seen = {}
+            new_lines = set(added.values())
             for line in text.splitlines():
                 m = re.match(r"^([\w.-]+)\s*[<=>]", line)
                 if m:
@@ -66,10 +67,12 @@ def requests(files, changes, operators):
                         line.strip()
                     )
             for deps in seen.values():
-                if any(d in added.values() for d in deps):
+                if any(d in new_lines for d in deps):
                     yield question("dependency", "bounds", requirements=deps)
         if path in operators:
             for line, code in added.items():
+                if line not in operators[path]:
+                    continue
                 match = re.search(r"\b(\d{1,10})\s*/\s*(\d{1,10})\b", code)
                 if match and re.search(r"tile|block", code, re.I):
                     yield question(

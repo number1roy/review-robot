@@ -28,7 +28,7 @@ class Automatic(TestCase):
         }
         d = snapshot(files)
         e = Engine(d, dict(options(), max_verifications_per_review=60))
-        e.preflight([dict(path="kernel.cpp")])
+        e.preflight([dict(path="kernel.cpp", hunk=d["files"][-1]["diff"])])
         self.assertEqual(
             {r["validator"] for r in e.records},
             {

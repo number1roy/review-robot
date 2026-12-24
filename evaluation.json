@@ -1,0 +1,14 @@
+[
+ {"case":"arity","code":"def f(x): pass\nf()","check":"arity","status":"open","expect":["arity"],"score":83},
+ {"case":"p0","code":"def f(x): pass\nf(1, 2)","severity":"P0","check":"arity","status":"open","expect":["p0"],"score":83},
+ {"case":"valid","code":"def f(x): pass\nf(1)","check":"arity","status":"false_positive","expect":[],"score":100},
+ {"case":"unknown","code":"def f(*args): pass\nf()","check":"arity","status":"unknown","expect":[],"score":null},
+ {"case":"style","code":"# note","value":"low","severity":"P3","expect":[],"score":100},
+ {"case":"legacy","code":"legacy()","introduced":false,"expect":[],"score":100},
+ {"case":"duplicate","code":"bad()","repeat":2,"status":"open","expect":["duplicate"],"score":83},
+ {"case":"skip","code":"pass","skipped":6,"empty":true,"expect":[],"score":null},
+ {"case":"critical","code":"pass","partial":true,"empty":true,"expect":[],"score":null},
+ {"case":"hook-contract","code":"pass","empty":true,"history":["false_positive","fixed","fixed"],"expect":[],"score":100},
+ {"case":"guard","code":"if valid: run()","status":"false_positive","expect":[],"score":100},
+ {"case":"unverified","code":"unresolved()","status":"unknown","expect":[],"score":null}
+]

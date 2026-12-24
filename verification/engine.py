@@ -213,12 +213,15 @@ class Engine:
                         )
                         facts.append([hook, path, row.get("actual", "unknown")])
         from .automatic import requests
+        from inline import additions
+
+        selected = {}
+        for h in operators:
+            selected.setdefault(h["path"], set()).update(additions(h["hunk"]))
 
         # Reserve half the budget for history and finding-specific questions.
         limit = self.opts["max_verifications_per_review"]
-        for request in requests(
-            self.files, self.changes, {h["path"] for h in operators}
-        ):
+        for request in requests(self.files, self.changes, selected):
             if len(self.records) >= max(1, limit // 2):
                 break
             row = self.run("auto", request)
