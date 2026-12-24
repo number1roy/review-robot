@@ -9,7 +9,8 @@ def snapshot(files):
         files=[
             dict(
                 path=p,
-                diff=f"@@ -0,0 +1,{len(t.splitlines())} @@\n+" + t.replace("\n", "\n+"),
+                diff=f"@@ -0,0 +1,{len(t.splitlines())} @@\n+"
+                + "\n+".join(t.splitlines()),
             )
             for p, t in files.items()
         ],

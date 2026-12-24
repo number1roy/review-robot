@@ -29,15 +29,13 @@ def aggregate(db, version=None):
         versions[release] += 1
         stats["calls"] += a.get("calls", 0)
         stats["cache_hits"] += a.get("cache_hits", 0)
-        if (
-            cmd in ("review", "review fresh", "recheck")
-            and (history or a.get("coverage") == "D")
-            and not a.get("focused")
+        state = json.loads(history) if history else {}
+        mode = a.get("effective_mode") or state.get("mode") or cmd
+        if mode in ("review", "review fresh", "recheck") and (
+            (history or a.get("coverage") == "D") and not a.get("focused")
         ):
             stats["full_reviews"] += 1
-            stats["full_scores"] += int(
-                bool(history and json.loads(history).get("score") is not None)
-            )
+            stats["full_scores"] += int(state.get("score") is not None)
         if a.get("coverage"):
             grades[a["coverage"]] += 1
         if not history:
@@ -46,10 +44,7 @@ def aggregate(db, version=None):
         if "elapsed_ms" in a:
             latency.append(a["elapsed_ms"])
         stats["reviews"] += 1
-        stats["scored"] += int(
-            json.loads(history).get("score") is not None
-            and json.loads(history).get("mode") != "incremental"
-        )
+        stats["scored"] += int(state.get("score") is not None and mode != "incremental")
         stats.update(a.get("counts", {}))
         for key in (
             "candidates",
@@ -80,7 +75,7 @@ def aggregate(db, version=None):
             if rec["finding_id"].startswith("N"):
                 stats["applicable"] += 1
                 stats["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
-        for item in json.loads(history).get("checks", {}).values():
+        for item in state.get("checks", {}).values():
             stats["history_" + item["status"]] += 1
 
     def ratio(a, b):

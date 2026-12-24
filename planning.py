@@ -108,6 +108,7 @@ def dependencies(paths, index):
 
 def summarize(packet, batches, selected, rules, path, invoke):
     summaries = []
+    gaps = 0
     for batch in batches:
         paths = {f["path"] for f in batch}
         ctx = packet.get("context", {})
@@ -143,6 +144,9 @@ def summarize(packet, batches, selected, rules, path, invoke):
         result = invoke(
             prompt + json.dumps(body, ensure_ascii=False), path, "module.json"
         )
+        if result["gap"].strip():
+            gaps += 1
+            result["gap_id"] = f"G{gaps}"
         summaries.append(dict(paths=sorted(paths), **result))
     return summaries
 
@@ -163,3 +167,59 @@ def coverage(data, answer, uncertain):
     ):
         return "B"
     return "A"
+
+
+def carry_risks(answer, stages):
+    """Keep final N indices stable. Earlier high-risk evidence gets its own challenge."""
+    final = answer["findings"]
+    protected = set()
+    for stage in stages:
+        for f in stage["findings"]:
+            if f["severity"] not in ("P0", "P1"):
+                continue
+            if f not in final:
+                final.append(f)
+            protected.add("N" + str(final.index(f) + 1))
+    return protected
+
+
+def cited_line(evidence, packet):
+    from inline import additions
+
+    ctx = packet.get("context", {})
+    positions = re.findall(
+        r"(?:^|[\s`（(])([^\s`():]+):([1-9][0-9]{0,8})(?![0-9])", evidence
+    )
+    for path, n in positions:
+        line = int(n)
+        if line <= len(ctx.get("head", {}).get(path, "").splitlines()):
+            return True
+        for f in packet["files"]:
+            if f["path"] == path and line in additions(f["diff"]):
+                return True
+        for f in [*ctx.get("fragments", []), *packet.get("supplement", [])]:
+            if (
+                f.get("path") == path
+                and f.get("side") == "head"
+                and 0 <= line - f["start"] < len(f["text"].splitlines())
+            ):
+                return True
+    return False
+
+
+def unresolved_gaps(packet, answer):
+    checks = answer.get("gap_checks", [])
+    pending = []
+    for part in packet.get("modules", []):
+        if not part.get("gap_id"):
+            continue
+        rows = [r for r in checks if r["id"] == part["gap_id"]]
+        if len(rows) == 1:
+            row = rows[0]
+            evidence = row["evidence"].strip()
+            if row["status"] == "not_applicable" and evidence:
+                continue
+            if row["status"] == "resolved" and cited_line(evidence, packet):
+                continue
+        pending.append(part["gap"])
+    return pending

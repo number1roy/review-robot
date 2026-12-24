@@ -115,6 +115,8 @@ class Twin:
             repo.limits=(self.opts['module_chars'],self.opts['max_modules'] if cmd!='summary' else 1)
         files,skipped=repo.changes(n)
         stats=agent.usage.get()
+        if stats is not None:
+            stats["effective_mode"]=cmd
         if stats is not None and not since and cmd!='summary':
             stats.update(manifest=getattr(repo,'manifest',[]),skipped=skipped,
                          diff_chars=sum(len(f['diff']) for f in files),coverage='D')
@@ -298,7 +300,7 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.6.0',calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.6.1',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)

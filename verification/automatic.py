@@ -27,10 +27,8 @@ def requests(files, changes, operators):
                 for name in re.findall(r"(?<![.\w])(\w+)\(", code):
                     if name in definitions and not code.startswith("def "):
                         yield question("python", "arity", symbol=name, line=line)
-                for pattern in re.findall(
-                    r"""re\.(?:compile|match|search)\(r["']([^"']{1,512})["']""", code
-                ):
-                    yield question("regex", "compile", pattern=pattern)
+                if re.search(r"\bre\s*\.\s*(?:compile|match|search)\s*\(", code):
+                    yield question("regex", "compile", line=line)
         if path.endswith(".pre-commit-config.yaml"):
             for hook in re.findall(r"(?m)^\s*-\s*id:\s*([\w.-]+)\s*$", text)[:4]:
                 for target in changes[:3]:
@@ -40,7 +38,7 @@ def requests(files, changes, operators):
                         hook=hook,
                         input=target["path"],
                         scope="path",
-                        expected=True,
+                        expected=None,
                     )
         if path.endswith(".md"):
             for code in added.values():

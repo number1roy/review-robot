@@ -14,6 +14,44 @@ from test_v6 import finding, result
 CASES = Path(__file__).with_name("evaluation.json")
 
 
+def expected_comment(case):
+    # These fixed expectations are independent of agent.render and its audit object.
+    score = case["score"]
+    total = "暂不评分" if score is None else f"{score}/100"
+    grade = "1/3" if case["expect"] else "3/3"
+    if score is None and not case.get("empty"):
+        grade = "待核实"
+    blocks = [
+        f"""| 五维评分 | 权重 | 评级 |
+|---|---:|---:|
+| 范围与意图 | 15% | 3/3 |
+| 正确性与安全 | 25% | {grade} |
+| 验证覆盖 | 20% | 3/3 |
+| 声明证据 | 30% | 3/3 |
+| 简洁性 | 10% | 3/3 |
+| **综合** | | **{total}** |"""
+    ]
+    if case["expect"]:
+        blocks.append("**扣分原因**\n- **正确性与安全**：invalid input")
+    if score is None:
+        gap = "正确性与安全：关联问题尚未核实"
+        if case.get("skipped"):
+            gap = f"有 {case['skipped']} 个文件未能读取。"
+        elif case.get("partial"):
+            gap = "关键证据不足，无法确定总分。"
+        blocks.append("**待核实**\n- " + gap)
+    if case.get("history"):
+        labels = {"false_positive": "已撤销（原检视误报）", "fixed": "已修复"}
+        blocks.append(
+            "**历史问题复核**"
+            + "".join(
+                f"\n- R1-{i} {labels[v]} · kernel.py evidence"
+                for i, v in enumerate(case["history"], 1)
+            )
+        )
+    return "\n\n".join([*blocks, "**需人工确认**"])
+
+
 def replay(case):
     name = case["case"]
     code = case["code"]
@@ -74,7 +112,7 @@ def replay(case):
             patch.object(agent, "invoke", invoke),
             patch.object(agent, "skill", return_value=""),
         ):
-            agent.review(data)
+            body = agent.review(data)
     finally:
         review_memory.current.reset(token)
     ids = [x["title"] for x in m.inline_plan]
@@ -82,7 +120,15 @@ def replay(case):
     return dict(
         ids=ids,
         score=m.audit["points"],
-        aligned=refs == [x["issue"] for x in m.inline_plan]
+        aligned=body == expected_comment(case)
+        and all(
+            x["issue"] == f"T2-{i}"
+            and x["path"] == "kernel.py"
+            and x["line"] == len(code.splitlines())
+            and x["body"] == f"{f['severity']} · {name}\nbad input\n建议：change call"
+            for i, x in enumerate(m.inline_plan, 1)
+        )
+        and refs == [x["issue"] for x in m.inline_plan]
         and len(m.result["open"]) == len(ids)
         and all(m.result["checks"][k]["status"] == v for k, v in history.items()),
     )

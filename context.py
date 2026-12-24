@@ -137,6 +137,31 @@ def common_base(repo, n, meta, head):
             raise
 
 
+def gap_paths(index, gap):
+    """Prefer an explicit path. Never choose among ambiguous suffixes by tree order."""
+    paths = {
+        p
+        for p, mode in index.items()
+        if mode in ("100644", "100755")
+        and permitted(p)
+        and p.endswith((".py", ".cpp", ".cc", ".h", ".hpp", ".yaml", ".json", ".md"))
+    }
+    ranked = [[], [], []]
+    tokens = re.findall(
+        r"(?<![A-Za-z0-9_./-])(?:\./)?[A-Za-z0-9_./-]+\.(?:py|cpp|cc|hpp|h|yaml|json|md)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])",
+        gap,
+    )
+    for token in dict.fromkeys(tokens):
+        name = token.removeprefix("./")
+        if "/" in token and name in paths:
+            ranked[0].append(name)
+            continue
+        matches = [p for p in paths if p == name or p.endswith("/" + name)]
+        if len(matches) == 1:
+            ranked[1 if "/" in name else 2].append(matches[0])
+    return list(dict.fromkeys(p for group in ranked for p in group))
+
+
 def collect(repo, data, opts, old, related):
     paths = [x["path"] for x in data["files"]]
     meta = data["snapshot"]
@@ -185,18 +210,9 @@ def collect(repo, data, opts, old, related):
         snippets = []
         if not gap:
             return snippets
-        for p, mode in index.items():
+        for p in gap_paths(index, gap):
             if count < 1 or left < 1 or len(snippets) >= 3:
                 break
-            if (
-                mode not in ("100644", "100755")
-                or not permitted(p)
-                or not p.endswith(
-                    (".py", ".cpp", ".cc", ".h", ".hpp", ".yaml", ".json", ".md")
-                )
-                or (p not in gap and PurePosixPath(p).name not in gap)
-            ):
-                continue
             for side, ref in (
                 ("head", data["head"]),
                 ("before", meta.get("merge_base")),

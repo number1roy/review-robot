@@ -72,7 +72,8 @@ class Engine:
         opts = self.opts
         remaining = min(
             opts["timeout_per_check"],
-            opts["total_timeout"] - self.used,
+            opts["total_timeout"] / (2 if ident in ("auto", "parse", "path") else 1)
+            - self.used,
             agent.remaining(5),
         )
         executed = False
@@ -172,9 +173,18 @@ class Engine:
     def preflight(self, operators=()):
         """Context facts only. Never convert an unmatched sample directly into a defect."""
         facts = []
-        limit = max(1, self.opts["max_verifications_per_review"] // 2)
+        limit = self.opts["max_verifications_per_review"] // 2
+
+        def exhausted():
+            return (
+                len(self.records) >= limit
+                or self.used >= self.opts["total_timeout"] / 2
+            )
+
+        if exhausted():
+            return facts
         for p, s in self.files.items():
-            if len(self.records) >= limit:
+            if exhausted():
                 break
             if p.endswith((".yaml", ".yml", ".json")) and p in self.context.get(
                 "changed", []
@@ -193,7 +203,7 @@ class Engine:
                         path = (
                             ".agents/skills/profiling-collect/scripts/" + stem + ".py"
                         )
-                        if len(self.records) >= limit:
+                        if exhausted():
                             break
                         row = self.run(
                             "path",
@@ -220,9 +230,8 @@ class Engine:
             selected.setdefault(h["path"], set()).update(additions(h["hunk"]))
 
         # Reserve half the budget for history and finding-specific questions.
-        limit = self.opts["max_verifications_per_review"]
         for request in requests(self.files, self.changes, selected):
-            if len(self.records) >= max(1, limit // 2):
+            if exhausted():
                 break
             row = self.run("auto", request)
             facts.append(

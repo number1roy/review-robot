@@ -161,7 +161,17 @@ def historical_match(f, sig, previous, old, files):
     return matches[0] if len(matches) == 1 else None
 
 
-def apply(answer, data, previous, engine, invoke, path, packet, operators):
+def apply(
+    answer,
+    data,
+    previous,
+    engine,
+    invoke,
+    path,
+    packet,
+    operators,
+    protected=frozenset(),
+):
     opts = engine.opts
     findings = answer.get("findings", [])
     checks = answer.get("followup", [])
@@ -209,6 +219,8 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
     for i, f in sorted(enumerate(findings, 1), key=lambda pair: pair[1]["severity"]):
         key = "N" + str(i)
         reason = filter_reason(f, opts, paths)
+        if key in protected:
+            challenge[key] = f
         if reason:
             decisions[key] = reason
             continue
@@ -223,13 +235,17 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         )
         # Never fold a higher-severity observation into a lower-severity one.
         if (
-            root in roots
+            key not in protected
+            and root in roots
+            and roots[root] not in protected
             and opts["merge_duplicate_findings"]
             and candidates[roots[root]][0]["severity"] <= f["severity"]
         ):
             decisions[key] = "merged:" + roots[root]
             continue
-        roots[root] = key
+        if root in roots and roots[root] in protected:
+            challenge[key] = f
+        roots.setdefault(root, key)
         sig = identity(f, index, hunks)
         match = previous_roots.get(root)
         if not match:
@@ -320,6 +336,7 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         if decisions.get("N" + str(idx)) in ("insufficient", "unverified_path")
         and f["severity"] in ("P0", "P1")
     ]
+    accepted_roots = {}
     for key, (f, root, sig, match, local) in candidates.items():
         v = verdicts.get(key)
         # A fact about syntax, a path or one example cannot decide an unrelated claim.
@@ -352,6 +369,10 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
             elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
                 pending.append(f["path"] + " 相关高风险判断缺少一致证据")
             continue
+        if root in accepted_roots and opts["merge_duplicate_findings"]:
+            decisions[key] = "merged:" + accepted_roots[root]
+            continue
+        accepted_roots[root] = key
         if match in old:
             if (
                 match in history
@@ -402,8 +423,6 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         and data.get("command") != "review fresh"
     ):
         pending.append("部分历史高风险项未能独立核实")
-    if pending:
-        answer.update(partial=True, gap="；".join(pending[:3]))
     if findings or old or any("refs" in x for x in answer.get("ratings", [])):
         grade(
             answer,
@@ -416,6 +435,20 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
             },
             decisions,
         )
+        rated = {
+            ref
+            for row in answer.get("ratings", [])
+            if row.get("value") in ("0", "1", "2")
+            for ref in row["refs"]
+        }
+        for key in sorted(protected):
+            v = verdicts.get(key)
+            if decisions[key] == "refuted" and v and not conflict(v):
+                continue
+            if not v or v["status"] != "open" or conflict(v) or key not in refs:
+                pending.append("跨轮高风险意见尚未核实")
+            elif refs[key] not in rated:
+                pending.append("跨轮高风险意见尚未计入评分")
         for row in answer.get("ratings", []):
             row["refs"] = [display.get(ref, ref) for ref in row["refs"]]
         if (
@@ -424,6 +457,8 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
             and answer.get("recommendation") in ("建议暂缓合入", "建议修改后复检")
         ):
             answer["recommendation"] = "需人工确认"
+    if pending:
+        answer.update(partial=True, gap="；".join(dict.fromkeys(pending))[:220])
     answer.update(
         signatures=signatures,
         matched=matched,

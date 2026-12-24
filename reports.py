@@ -41,10 +41,14 @@ def fingerprint(kind,head,meta):
 
 
 def cached(db,key,n,kind,fp):
-    row=db.execute("""SELECT artifact FROM tasks WHERE repo=? AND pr=? AND status='done'
-        AND (cmd!='review fresh' OR baseline=1) AND artifact_kind=? AND fingerprint=? ORDER BY completed DESC,rowid DESC LIMIT 1""",
-        (key,n,kind,fp)).fetchone()
-    return json.loads(row[0]) if row else None
+    # A newer state-changing review supersedes older scores even without its own artifact.
+    row=db.execute("""SELECT artifact,fingerprint,artifact_kind FROM tasks
+        WHERE repo=? AND pr=? AND status='done'
+        AND (cmd NOT IN ('review fresh','incremental') OR baseline=1)
+        AND (artifact_kind=? OR (?='score' AND review_json IS NOT NULL))
+        AND (?='score' OR fingerprint=?)
+        ORDER BY completed DESC,rowid DESC LIMIT 1""",(key,n,kind,kind,kind,fp)).fetchone()
+    return json.loads(row[0]) if row and row[0] and row[1:]==(fp,kind) else None
 
 
 def summary(data,invoke,path):

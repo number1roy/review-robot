@@ -8,7 +8,8 @@
     "partial",
     "followup",
     "recommendation",
-    "coverage"
+    "coverage",
+    "gap_checks"
   ],
   "properties": {
     "findings": {
@@ -299,6 +300,34 @@
     },
     "gap": {
       "type": "string"
+    },
+    "gap_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "resolved",
+              "unresolved",
+              "not_applicable"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }
