@@ -14,17 +14,28 @@ def aggregate(db, version=None):
     grades = Counter()
     latency = []
     versions = Counter()
+    stages = {}
+    blocked = Counter()
+    over = 0
     for (
         repo,
         n,
         raw,
         history,
         cmd,
-    ) in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json,t.cmd
-        FROM telemetry m JOIN tasks t USING(repo,task_id) WHERE t.status='done'"""):
+        status,
+    ) in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json,t.cmd,t.status
+        FROM telemetry m JOIN tasks t USING(repo,task_id) WHERE t.status IN ('done','failed')"""):
         a = json.loads(raw)
         release = a.get("version", "legacy")
         if version and release != version:
+            continue
+        for stage, values in a.get("stages", {}).items():
+            stages.setdefault(stage, Counter()).update(values)
+        over += int(a.get("over_token_budget", False))
+        if a.get("blocked_stage"):
+            blocked[f"{a['blocked_stage']}/{a['budget_reason']}"] += 1
+        if status != "done":
             continue
         versions[release] += 1
         stats["calls"] += a.get("calls", 0)
@@ -59,7 +70,7 @@ def aggregate(db, version=None):
             if "executed" in rec:
                 group = (
                     "candidate"
-                    if rec["finding_id"].startswith("N")
+                    if rec["finding_id"].startswith(("N", "S"))
                     else (
                         "auto"
                         if rec["finding_id"] in ("auto", "parse", "path")
@@ -72,7 +83,7 @@ def aggregate(db, version=None):
                 counter["executed"] += int(rec["executed"])
                 counter["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
                 counter["refuted"] += int(rec["result"] == "refuted")
-            if rec["finding_id"].startswith("N"):
+            if rec["finding_id"].startswith(("N", "S")):
                 stats["applicable"] += 1
                 stats["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
         for item in state.get("checks", {}).values():
@@ -90,6 +101,9 @@ def aggregate(db, version=None):
         coverage=dict(grades),
         validators=validators,
         versions=dict(versions),
+        stages=stages,
+        budget_blocked=blocked,
+        over_token_budget=over,
         score_rate=ratio(stats["full_scores"], stats["full_reviews"]),
         duplicate_candidate_rate=ratio(stats["merged"], stats["candidates"]),
         tokens_per_review=ratio(

@@ -54,6 +54,11 @@ def invoke(prompt, path, schema):
         if memory and memory.ephemeral:
             memory=None
         sid = memory.sid if memory else ''
+        stats=usage.get()
+        stage='review' if schema=='schema.json' else Path(schema).stem
+        if stats is not None:
+            stage=stats.pop('_stage',stage)
+            meter=stats.setdefault('stages',{}).setdefault(stage,dict(calls=0,elapsed_ms=0))
         while True:
             cmd = [executable(path), 'exec', '--ignore-user-config','--skip-git-repo-check',
                    '--sandbox', 'read-only','-c','features.shell_tool=false']
@@ -66,13 +71,20 @@ def invoke(prompt, path, schema):
             if sid:
                 cmd.append(review_memory.thread_id(sid))
             cmd.append('-')
-            stats=usage.get()
             if stats is not None:
                 if not efficiency.available(stats):
+                    stats['blocked_stage']=stage
+                    stats['budget_reason']='calls' if stats['calls']>=stats.get('max_model_calls',10) else 'tokens'
                     raise efficiency.BudgetExceeded('model budget exhausted')
                 stats['calls']+=1
-            proc = subprocess.run(cmd, input=prompt, text=True, cwd=memory.directory if memory else tmp,
-                                  env=env, capture_output=True, timeout=remaining(600))
+                meter['calls']+=1
+            started=time.monotonic()
+            try:
+                proc = subprocess.run(cmd, input=prompt, text=True, cwd=memory.directory if memory else tmp,
+                                      env=env, capture_output=True, timeout=remaining(600))
+            finally:
+                if stats is not None:
+                    meter['elapsed_ms']+=round((time.monotonic()-started)*1000)
             if not proc.returncode:
                 break
             if re.search(r'\b429\b|rate.limit|usage limit',proc.stderr or '',re.I):
@@ -92,6 +104,7 @@ def invoke(prompt, path, schema):
                     for k,v in event.get('usage',{}).items():
                         if type(v)==int:
                             stats[k]=stats.get(k,0)+v
+                            meter[k]=meter.get(k,0)+v
                 if event.get('type')=='thread.started':
                     ids.add(review_memory.thread_id(event['thread_id']))
         if memory:
@@ -271,7 +284,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if incremental:
         prompt += '本次仅检视 since 到 head 的净变化，不评分，忽略上述评分指令。仅复核 previous.open 涉及的旧问题，其他历史问题不要重报。'
     else:
-        prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status 和 evidence。resolved 的 evidence 必须以当前版本的 文件路径:行号 开头并说明反证，引用提供的新增行或 head 源码，not_applicable 说明不适用原因，否则 unresolved。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
+        prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status、conclusion 及具体依据 reason。resolved 还须给出当前版本 path、line 和逐字单行 code，引用提供的新增行或 head 源码。not_applicable 说明不适用原因，否则 unresolved，未引用代码填空串和 0。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
     if data.get('focused'):
         prompt += '聚焦复核旧问题及本次变化，仅判断提供的文件，不输出整个 PR 的合入结论。'
     prompt += quality_gate.rules()+'\n'
@@ -292,12 +305,14 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     prompt += json.dumps({'previous':previous,'selected_operator_hunks':refs,'uncertain':uncertain,'pr':packet},ensure_ascii=False)
     answer=invoke(prompt,path,'incremental.json' if incremental else 'schema.json')
     stages=list(modules)
-    needs=planning.unresolved_gaps(packet,answer)
+    needs,_=planning.gap_review(packet,answer)
     if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(usage.get(),1) and data.get('_supplement') and not incremental and not data.get('skipped'):
         extra=data['_supplement'](' '.join([answer.get('gap',''),*needs]))
         if extra:
             stages.append(answer)
             packet['supplement']=extra
+            if usage.get() is not None:
+                usage.get()['_stage']='supplement'
             answer=invoke(prompt+'\n以下为同一快照按缺口补充的不可信证据，行号从 start 起。重新核实并完整输出，'
                           '缺口未解决则保持 partial。\n'+json.dumps(extra,ensure_ascii=False),path,'schema.json')
     if not isinstance(answer.get('findings'),list) or 'files' not in data:
@@ -306,8 +321,8 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if incremental:
         history=dict(history,open=previous['open'])
     risks=planning.carry_risks(answer,stages)
-    pending=planning.unresolved_gaps(packet,answer)
-    quality_gate.apply(answer,data,history,engine,invoke,path,packet,selected,risks)
+    pending,proposals=planning.gap_review(packet,answer)
+    quality_gate.apply(answer,data,history,engine,invoke,path,packet,selected,risks,proposals)
     if pending:
         answer.update(partial=True,gap='分段证据尚未核实：'+'；'.join(pending)[:220])
     if modules:

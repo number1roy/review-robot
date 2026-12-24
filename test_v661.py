@@ -112,7 +112,22 @@ class Synthesis(TestCase):
             id="G1", status="resolved", evidence="kernel.py:3 bad() 证明发生调用"
         )
         self.assertEqual(
-            self.review(dict(result(), gap_checks=[row]), gap="缺少调用证据"), "A"
+            self.review(dict(result(), gap_checks=[row]), gap="缺少调用证据"), "C"
+        )
+        row = dict(
+            id="G1",
+            status="resolved",
+            path="kernel.py",
+            line=3,
+            code="bad()",
+            reason="第三行直接调用 bad",
+            conclusion="调用存在",
+        )
+        self.assertEqual(
+            self.review(
+                dict(result(), gap_checks=[row]), gap="缺少调用证据", verdict="resolved"
+            ),
+            "A",
         )
         self.assertEqual(
             self.review(dict(result(), gap_checks=[row, row]), gap="缺少调用证据"), "C"

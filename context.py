@@ -156,6 +156,8 @@ def gap_paths(index, gap):
         if "/" in token and name in paths:
             ranked[0].append(name)
             continue
+        if token.startswith("./"):
+            continue
         matches = [p for p in paths if p == name or p.endswith("/" + name)]
         if len(matches) == 1:
             ranked[1 if "/" in name else 2].append(matches[0])

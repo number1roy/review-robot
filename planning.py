@@ -172,54 +172,65 @@ def coverage(data, answer, uncertain):
 def carry_risks(answer, stages):
     """Keep final N indices stable. Earlier high-risk evidence gets its own challenge."""
     final = answer["findings"]
-    protected = set()
+    protected = {}
+    count = len(final)
     for stage in stages:
         for f in stage["findings"]:
             if f["severity"] not in ("P0", "P1"):
                 continue
             if f not in final:
                 final.append(f)
-            protected.add("N" + str(final.index(f) + 1))
+            i = final.index(f) + 1
+            protected[i] = f"N{i}" if i <= count else f"S{i - count}"
     return protected
 
 
-def cited_line(evidence, packet):
+def coherent(text):
+    return bool(text.strip()) and not re.search(
+        r"无法确认|不能确认|未确认|尚未|仍缺|未解决|不确定|待核实|缺少证据|证据不足|无法核实|未核实|未验证|无法判断|无法确定|\b(?:unknown|unresolved|uncertain|insufficient|cannot confirm)\b",
+        text,
+        re.I,
+    )
+
+
+def valid_resolution(row, packet):
     from inline import additions
 
+    if row["status"] not in ("resolved", "not_applicable"):
+        return False
+    if not all(coherent(row.get(k, "")) for k in ("reason", "conclusion")):
+        return False
+    if row["status"] == "not_applicable":
+        return True
+    path, line, code = row.get("path"), row.get("line"), row.get("code", "").strip()
+    if not path or type(line) != int or line < 1 or not code:
+        return False
     ctx = packet.get("context", {})
-    positions = re.findall(
-        r"(?:^|[\s`（(])([^\s`():]+):([1-9][0-9]{0,8})(?![0-9])", evidence
-    )
-    for path, n in positions:
-        line = int(n)
-        if line <= len(ctx.get("head", {}).get(path, "").splitlines()):
+    if path in ctx.get("head", {}):
+        lines = ctx["head"][path].splitlines()
+        return line <= len(lines) and lines[line - 1].strip() == code
+    for f in packet["files"]:
+        if f["path"] == path and additions(f["diff"]).get(line) == code:
             return True
-        for f in packet["files"]:
-            if f["path"] == path and line in additions(f["diff"]):
-                return True
-        for f in [*ctx.get("fragments", []), *packet.get("supplement", [])]:
-            if (
-                f.get("path") == path
-                and f.get("side") == "head"
-                and 0 <= line - f["start"] < len(f["text"].splitlines())
-            ):
+    for f in [*ctx.get("fragments", []), *packet.get("supplement", [])]:
+        if f.get("path") == path and f.get("side") == "head":
+            lines = f["text"].splitlines()
+            i = line - f["start"]
+            if 0 <= i < len(lines) and lines[i].strip() == code:
                 return True
     return False
 
 
-def unresolved_gaps(packet, answer):
-    checks = answer.get("gap_checks", [])
+def gap_review(packet, answer):
     pending = []
+    proposals = {}
     for part in packet.get("modules", []):
-        if not part.get("gap_id"):
+        key = part.get("gap_id")
+        if not key:
             continue
-        rows = [r for r in checks if r["id"] == part["gap_id"]]
-        if len(rows) == 1:
-            row = rows[0]
-            evidence = row["evidence"].strip()
-            if row["status"] == "not_applicable" and evidence:
-                continue
-            if row["status"] == "resolved" and cited_line(evidence, packet):
-                continue
-        pending.append(part["gap"])
-    return pending
+        rows = [r for r in answer.get("gap_checks", []) if r["id"] == key]
+        if len(rows) == 1 and valid_resolution(rows[0], packet):
+            proposals[key] = dict(gap=part["gap"], proposal=rows[0])
+        else:
+            pending.append(part["gap"])
+    return pending, proposals

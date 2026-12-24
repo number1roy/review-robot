@@ -28,7 +28,8 @@
               "false_positive",
               "obsolete",
               "unknown",
-              "regressed"
+              "regressed",
+              "resolved"
             ]
           },
           "evidence": {

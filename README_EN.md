@@ -1,6 +1,6 @@
 # Review Robot v6.2.2
 
-This development branch includes 6.6.1. See [configuration and evaluation](docs/v6.6.md). The clone command installs the published stable release.
+This development branch includes 6.6.2. See [configuration and evaluation](docs/v6.6.md). The clone command installs the published stable release.
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 

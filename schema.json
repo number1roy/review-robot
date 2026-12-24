@@ -309,7 +309,11 @@
         "required": [
           "id",
           "status",
-          "evidence"
+          "path",
+          "line",
+          "code",
+          "conclusion",
+          "reason"
         ],
         "properties": {
           "id": {
@@ -323,7 +327,19 @@
               "not_applicable"
             ]
           },
-          "evidence": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "conclusion": {
+            "type": "string"
+          },
+          "reason": {
             "type": "string"
           }
         }

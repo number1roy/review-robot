@@ -6,6 +6,7 @@ import json
 import subprocess
 import re
 import inline
+import planning
 from verification.evidence import digest
 
 ROOT = Path(__file__).resolve().parent
@@ -52,7 +53,10 @@ def verify(items, packet, records, invoke, path):
     return {
         c["id"]: c
         for c in checks
-        if c["id"] in items and counts[c["id"]] == 1 and c["evidence"].strip()
+        if c["id"] in items
+        and counts[c["id"]] == 1
+        and c["evidence"].strip()
+        and (c["id"].startswith("G") or c["status"] != "resolved")
     }
 
 
@@ -96,7 +100,8 @@ def grade(answer, refs, checks, blocked, known=None):
                 valid.append(ident)
 
         if any(
-            key not in refs and key not in checks and key not in (known or {})
+            key.startswith("S")
+            or (key not in refs and key not in checks and key not in (known or {}))
             for key in keys
         ):
             row.update(value="unknown", evidence="问题编号无效", details=[], refs=[])
@@ -170,7 +175,8 @@ def apply(
     path,
     packet,
     operators,
-    protected=frozenset(),
+    protected=None,
+    proposals=None,
 ):
     opts = engine.opts
     findings = answer.get("findings", [])
@@ -187,7 +193,13 @@ def apply(
     history = {c["id"]: c for c in checks if c["id"] in old and counts[c["id"]] == 1}
     candidates = {}
     decisions = {}
-    challenge = {}
+    challenge = dict(proposals or {})
+    protected = protected or {}
+
+    def candidate_id(i):
+        return protected.get(i, f"N{i}")
+
+    anchors = {}
     roots = {}
     if data.get("command") == "review fresh":
         history = {}
@@ -217,37 +229,45 @@ def apply(
                     hunks[file["path"], line] = stamp
     previous_roots = previous.get("roots", {})
     for i, f in sorted(enumerate(findings, 1), key=lambda pair: pair[1]["severity"]):
-        key = "N" + str(i)
+        key = candidate_id(i)
         reason = filter_reason(f, opts, paths)
-        if key in protected:
+        if i in protected:
             challenge[key] = f
         if reason:
             decisions[key] = reason
             continue
         # Cross-file merging requires an explicit common owner in the changed set.
         owner = f["root"].partition("::")[0]
+        base = [
+            owner if owner in paths else f["path"],
+            f["category"],
+            f["root"] or f["title"],
+        ]
+        sig = identity(f, index, hunks)
         root = digest(
-            [
-                owner if owner in paths else f["path"],
-                f["category"],
-                f["root"] or f["title"],
-            ]
+            [*base, f["trigger"].strip(), f["impact"].strip(), f["evidence"].strip()]
         )
+        if sig:
+            root = anchors.setdefault((sig["line"], sig["evidence"]), root)
         # Never fold a higher-severity observation into a lower-severity one.
         if (
-            key not in protected
+            i not in protected
             and root in roots
-            and roots[root] not in protected
+            and roots[root] not in protected.values()
             and opts["merge_duplicate_findings"]
             and candidates[roots[root]][0]["severity"] <= f["severity"]
         ):
             decisions[key] = "merged:" + roots[root]
             continue
-        if root in roots and roots[root] in protected:
+        if root in roots and roots[root] in protected.values():
             challenge[key] = f
         roots.setdefault(root, key)
-        sig = identity(f, index, hunks)
         match = previous_roots.get(root)
+        if not match:
+            legacy = previous_roots.get(digest(base))
+            prior = previous.get("signatures", {}).get(legacy)
+            if prior and sig and prior["evidence"] == sig["evidence"]:
+                match = legacy
         if not match:
             match = historical_match(f, sig, previous, old, data["files"])
         result = None
@@ -333,9 +353,13 @@ def apply(
     pending = [
         f["path"] + " 高风险意见证据不足"
         for idx, f in enumerate(findings, 1)
-        if decisions.get("N" + str(idx)) in ("insufficient", "unverified_path")
+        if decisions.get(candidate_id(idx)) in ("insufficient", "unverified_path")
         and f["severity"] in ("P0", "P1")
     ]
+    for ident, item in (proposals or {}).items():
+        v = verdicts.get(ident)
+        if not v or v["status"] != "resolved" or not planning.coherent(v["evidence"]):
+            pending.append("独立复核未能确认：" + item["gap"])
     accepted_roots = {}
     for key, (f, root, sig, match, local) in candidates.items():
         v = verdicts.get(key)
@@ -431,7 +455,7 @@ def apply(
             {
                 f["evidence"]
                 for j, f in enumerate(findings, 1)
-                if "N" + str(j) not in refs
+                if candidate_id(j) not in refs
             },
             decisions,
         )
@@ -441,7 +465,7 @@ def apply(
             if row.get("value") in ("0", "1", "2")
             for ref in row["refs"]
         }
-        for key in sorted(protected):
+        for key in sorted(protected.values()):
             v = verdicts.get(key)
             if decisions[key] == "refuted" and v and not conflict(v):
                 continue
@@ -469,19 +493,20 @@ def apply(
         regressions=regressions,
     )
     data["_quality"] = dict(
+        gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},
         decisions=decisions if opts["record_suppressed_findings"] else {},
         counts=dict(Counter(s.split(":")[0] for s in decisions.values())),
         candidates=len(findings),
         independent=sum(v["status"] != "unknown" for v in verdicts.values()),
         screening=[
             dict(
-                id="N" + str(j),
+                id=candidate_id(j),
                 category=f["category"],
                 severity=f["severity"],
                 path=f["path"],
                 line=f["line"],
                 title=f["title"][:140],
-                decision=decisions["N" + str(j)],
+                decision=decisions[candidate_id(j)],
             )
             for j, f in enumerate(findings, 1)
         ]
