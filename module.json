@@ -1,0 +1,131 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "contracts",
+    "gap"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "title",
+          "path",
+          "side",
+          "line",
+          "code",
+          "evidence",
+          "fix",
+          "category",
+          "trigger",
+          "impact",
+          "root",
+          "value",
+          "verification",
+          "arguments",
+          "introduced_by_pr",
+          "design_conflict",
+          "complex",
+          "verification_required"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "new",
+              "old",
+              "none"
+            ]
+          },
+          "line": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "none",
+              "python",
+              "yaml",
+              "regex",
+              "reference",
+              "documentation",
+              "precommit",
+              "dependency",
+              "operator"
+            ]
+          },
+          "arguments": {
+            "type": "string"
+          },
+          "introduced_by_pr": {
+            "type": "boolean"
+          },
+          "design_conflict": {
+            "type": "boolean"
+          },
+          "complex": {
+            "type": "boolean"
+          },
+          "verification_required": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "contracts": {
+      "type": "string"
+    },
+    "gap": {
+      "type": "string"
+    }
+  }
+}

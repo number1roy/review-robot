@@ -13,20 +13,26 @@ def references(repo, meta):
     text = meta.get("title", "") + "\n" + meta.get("body", "")
     host = "github.com" if repo.github else "gitcode.com"
     url = (
-        r"https://" + re.escape(host + "/" + repo.slug) + r"/(issues|pull|merge_requests)/(\d{1,10})\b"
+        r"https://"
+        + re.escape(host + "/" + repo.slug)
+        + r"/(issues|pull|merge_requests)/(\d{1,10})\b"
     )
     refs = [
         ("issues", int(n))
         for n in re.findall(
-            r"(?i)\b(?:fix(?:es|ed)?|clos(?:es|ed)|resolve[sd]?)(?:\s+part\s+of)?\s+#(\d{1,10})\b", text
+            r"(?i)\b(?:fix(?:es|ed)?|clos(?:es|ed)|resolve[sd]?)(?:\s+part\s+of)?\s+#(\d{1,10})\b",
+            text,
         )
     ]
     refs.extend(
-        ("issues" if t == "issues" else "pulls", int(n)) for t, n in re.findall(url, text, re.I)
+        ("issues" if t == "issues" else "pulls", int(n))
+        for t, n in re.findall(url, text, re.I)
     )
     refs.extend(
         ("issues", int(n))
-        for n in re.findall(r"(?<![\w/])#(\d{1,10})\b", re.sub(r"https?://\S+", "", text))
+        for n in re.findall(
+            r"(?<![\w/])#(\d{1,10})\b", re.sub(r"https?://\S+", "", text)
+        )
     )
     refs.extend(("pulls", int(n)) for n in re.findall(r"(?<!\w)!(\d{1,10})\b", text))
     return list(dict.fromkeys(refs))
@@ -89,7 +95,9 @@ def tree(repo, sha):
         return {}, False
     try:
         obj = repo.api("/git/trees/" + sha, recursive="1", per_page=100)
-        entries = {row["path"]: row.get("mode") for row in obj["tree"] if safe(row.get("path"))}
+        entries = {
+            row["path"]: row.get("mode") for row in obj["tree"] if safe(row.get("path"))
+        }
         return entries, obj.get("truncated") is False and obj.get("sha") == sha
     except (KeyError, TypeError, ValueError, OSError) as e:
         if getattr(e, "code", None) == 429:
@@ -100,7 +108,9 @@ def tree(repo, sha):
 def common_base(repo, n, meta, head):
     if meta.get("merge_base") or not re.fullmatch("[a-f0-9]{40}", head or ""):
         return
-    if not hasattr(repo, "api") or not re.fullmatch("[a-f0-9]{40}", meta.get("base") or ""):
+    if not hasattr(repo, "api") or not re.fullmatch(
+        "[a-f0-9]{40}", meta.get("base") or ""
+    ):
         return
     try:
         if repo.github:
@@ -130,7 +140,9 @@ def common_base(repo, n, meta, head):
 def collect(repo, data, opts, old, related):
     paths = [x["path"] for x in data["files"]]
     meta = data["snapshot"]
-    ctx = dict(related=related, head={}, before={}, changed=paths, missing=[], unavailable=[])
+    ctx = dict(
+        related=related, head={}, before={}, changed=paths, missing=[], unavailable=[]
+    )
     if (
         not opts["fetch_full_files"]
         or not hasattr(repo, "api")
@@ -140,10 +152,15 @@ def collect(repo, data, opts, old, related):
     priority = [
         p
         for p in paths
-        if re.search(r"(?i)(\.ya?ml$|requirements|pyproject|cmakelists|register|setup\.|\.ci/)", p)
+        if re.search(
+            r"(?i)(\.ya?ml$|requirements|pyproject|cmakelists|register|setup\.|\.ci/)",
+            p,
+        )
     ]
     history = [a[0] for a in old.get("anchors", {}).values() if a]
-    choices = list(dict.fromkeys(priority + history + sorted(paths, key=lambda p: len(p))))
+    choices = list(
+        dict.fromkeys(priority + history + sorted(paths, key=lambda p: len(p)))
+    )
     index, complete = tree(repo, data["head"])
     ctx["present"] = []
     count = opts["max_context_files"]
@@ -151,9 +168,80 @@ def collect(repo, data, opts, old, related):
     base = meta.get("merge_base") or meta.get("base")
     ctx["comparison"] = "merge_base" if meta.get("merge_base") else "target_tip_only"
 
+    def supplement(gap):
+        nonlocal count, left
+        snippets = []
+        if not gap:
+            return snippets
+        for p, mode in index.items():
+            if count < 1 or left < 1 or len(snippets) >= 3:
+                break
+            if (
+                mode not in ("100644", "100755")
+                or not permitted(p)
+                or not p.endswith(
+                    (".py", ".cpp", ".cc", ".h", ".hpp", ".yaml", ".json", ".md")
+                )
+                or (p not in gap and PurePosixPath(p).name not in gap)
+            ):
+                continue
+            for side, ref in (
+                ("head", data["head"]),
+                ("before", meta.get("merge_base")),
+            ):
+                if (
+                    not ref
+                    or p in ctx[side]
+                    or count < 1
+                    or left < 1
+                    or len(snippets) >= 3
+                ):
+                    continue
+                count -= 1
+                try:
+                    raw = read(repo, p, ref, opts["max_file_size_kb"] * 1024)
+                except (OSError, KeyError, ValueError) as exc:
+                    if getattr(exc, "code", 0) == 429:
+                        raise
+                    continue
+                lines = raw.splitlines(keepends=True)
+                words = set(re.findall(r"[A-Za-z_]\w{3,}", gap)) - set(
+                    re.findall(r"\w+", p)
+                )
+                hit = next(
+                    (
+                        i
+                        for i, line in enumerate(lines)
+                        if words.intersection(re.findall(r"\w+", line))
+                    ),
+                    0,
+                )
+                start = max(0, hit - 15) if len(raw) > min(left, 6000) else 0
+                text = "".join(lines[start:])[: min(left, 6000)]
+                snippets.append(
+                    dict(
+                        path=p,
+                        side=side,
+                        start=start + 1,
+                        text=text,
+                        fragment=text != raw,
+                    )
+                )
+                left -= len(text)
+        return snippets
+
+    data["_supplement"] = supplement
+
+    attempted = set()
+
     def add(p, side):
         nonlocal left, count
-        if count < 1 or left < 1 or not permitted(p) or p in ctx[side]:
+        if not permitted(p) or (side, p) in attempted:
+            return
+        attempted.add((side, p))
+        if count < 1 or left < 1:
+            if p in paths and [side, p, "budget"] not in ctx["unavailable"]:
+                ctx["unavailable"].append([side, p, "budget"])
             return
         if side == "head" and index.get(p) in ("120000", "160000", "040000"):
             return
@@ -163,7 +251,10 @@ def collect(repo, data, opts, old, related):
         count -= 1
         try:
             text = read(
-                repo, p, data["head"] if side == "head" else base, opts["max_file_size_kb"] * 1024
+                repo,
+                p,
+                data["head"] if side == "head" else base,
+                opts["max_file_size_kb"] * 1024,
             )
             if len(text) > left:
                 ctx["unavailable"].append([side, p, "budget"])
@@ -184,11 +275,20 @@ def collect(repo, data, opts, old, related):
         for target in re.findall(
             r"(?m)^\+[^\n]*?(?:\]\(|`)([\w./-]+\.(?:py|md|yaml|json|sh))[`)]", f["diff"]
         ):
-            path = posixpath.normpath(posixpath.join(posixpath.dirname(f["path"]), target))
+            path = posixpath.normpath(
+                posixpath.join(posixpath.dirname(f["path"]), target)
+            )
             if index.get(path) in ("100644", "100755"):
                 ctx["present"].append(path)
             else:
                 add(path, "head")
+    from planning import dependencies
+
+    # Read the changed side first. Use the remaining allowance for its callers and contracts.
+    for p in choices:
+        add(p, "head")
+    for p in dependencies(set(paths), index):
+        add(p, "head")
     for p in choices:
         if p.endswith(".py"):
             tests = [t for t in index if t.endswith("/test_" + PurePosixPath(p).name)]
@@ -197,12 +297,14 @@ def collect(repo, data, opts, old, related):
     for p in choices:
         add(p, "head")
         if p in ctx["head"] and p.endswith(".py"):
-            imports = re.findall(r"(?m)^(?:from|import) ([a-zA-Z_]\w*(?:\.\w+)*)", ctx["head"][p])
+            imports = re.findall(
+                r"(?m)^(?:from|import) ([a-zA-Z_]\w*(?:\.\w+)*)", ctx["head"][p]
+            )
             for name in imports[:8]:
                 source = name.replace(".", "/") + ".py"
                 if source in index:
                     add(source, "head")
     for p in choices:
-        if p in ctx["head"]:
+        if count > 1 and p in ctx["head"] and meta.get("merge_base"):
             add(p, "before")
     return ctx

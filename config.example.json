@@ -38,7 +38,13 @@
       "P1"
     ],
     "max_verification_rounds": 1,
-    "allow_false_positive": true
+    "allow_false_positive": true,
+    "module_chars": 60000,
+    "max_modules": 3,
+    "focused_recheck": false,
+    "max_model_calls": 10,
+    "token_budget": 350000,
+    "cache_context": true
   },
   "quality_gate": {
     "enabled": true,

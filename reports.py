@@ -23,7 +23,7 @@ def fingerprint(kind,head,meta):
         fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
-    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py']
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'planning.py',ROOT/'module.json']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
@@ -34,8 +34,7 @@ def fingerprint(kind,head,meta):
         for skill in ('imreview-v2','ascend-op-review'):
             d=skill_folder(skill)
             for file in sorted(d.rglob('*.md')):
-                st=file.stat()
-                digest.update(str((file.name,st.st_mtime_ns,st.st_size)).encode())
+                digest.update(str(file.relative_to(d)).encode()+file.read_bytes())
     for p in paths:
         digest.update(p.read_bytes())
     return digest.hexdigest()

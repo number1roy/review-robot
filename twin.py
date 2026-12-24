@@ -110,7 +110,13 @@ class Twin:
                     prefix='无法可靠比较两个版本，本轮执行完整检视。'
             if prefix:
                 cmd='review'
+        if isinstance(repo,Repo):
+            repo.limits=(self.opts['module_chars'],self.opts['max_modules'] if cmd!='summary' else 1)
         files,skipped=repo.changes(n)
+        stats=agent.usage.get()
+        if stats is not None and not since and cmd!='summary':
+            stats.update(manifest=getattr(repo,'manifest',[]),skipped=skipped,
+                         diff_chars=sum(len(f['diff']) for f in files),coverage='D')
         if not files and not since:
             return (prefix+'未获取到可读差异，未评分。请检查文件大小和类型。'),None,False,None,None,None
         data=dict(command=cmd,repository=repo.key,pr=n,head=head,snapshot=meta,files=files,skipped=skipped)
@@ -300,7 +306,7 @@ class Twin:
             agent.deadline.reset(token)
             agent.usage.reset(meter)
         with self.db:
-            if stats['calls'] or 'candidates' in stats:
+            if stats['calls'] or 'candidates' in stats or 'coverage' in stats:
                 self.db.execute('INSERT OR REPLACE INTO telemetry VALUES(?,?,?)',
                                 (repo.key,cid,json.dumps(stats,ensure_ascii=False)))
             self.db.execute("""UPDATE tasks SET status=?, attempts=attempts+1, ready=?,error=?,completed=?

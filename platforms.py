@@ -159,24 +159,10 @@ class Repo:
     def changes(self, n):
         route = '/pulls/%d/files' % n
         rows = self.pages(route) if self.github else self.api(route)
-        files, skipped, budget = [], 0, 60000
-        for row in rows:
-            patch = row.get('patch')
-            if isinstance(patch, dict):
-                patch = patch.get('diff')
-            patch = patch or row.get('diff')
-            if (not patch or len(patch) > budget or row.get('too_large') in (1, '1')
-                    or row.get('truncated') in (1,'1','true')):
-                skipped += 1
-                continue
-            files.append({'path':row.get('filename') or row.get('new_path'), 'diff':patch})
-            budget -= len(patch)
-        expected = getattr(self,'snapshot',{}).get('changed_files')
-        if str(expected).isdigit():
-            skipped = max(skipped, int(expected)-len(files))
-        elif expected and str(expected).endswith('+'):
-            skipped += 1
-        return files, skipped
+        from planning import select
+        files,self.manifest=select(rows,getattr(self,'snapshot',{}).get('changed_files'),
+                                   *getattr(self,'limits',(60000,3)))
+        return files,sum(m.get('count',1) for m in self.manifest if m['reason'])
 
     def post(self, n, body):
         return self.api(self.route(n), body={'body':body})
