@@ -168,6 +168,18 @@ def collect(repo, data, opts, old, related):
     base = meta.get("merge_base") or meta.get("base")
     ctx["comparison"] = "merge_base" if meta.get("merge_base") else "target_tip_only"
 
+    def fetch(p, ref, limit):
+        cache = vars(repo).get("evidence_cache") if opts["cache_context"] else None
+        if cache is None:
+            return read(repo, p, ref, limit)
+        import agent
+
+        return cache.get(
+            (repo.key, ref, p, limit),
+            lambda: read(repo, p, ref, limit),
+            agent.usage.get(),
+        )
+
     def supplement(gap):
         nonlocal count, left
         snippets = []
@@ -199,7 +211,7 @@ def collect(repo, data, opts, old, related):
                     continue
                 count -= 1
                 try:
-                    raw = read(repo, p, ref, opts["max_file_size_kb"] * 1024)
+                    raw = fetch(p, ref, opts["max_file_size_kb"] * 1024)
                 except (OSError, KeyError, ValueError) as exc:
                     if getattr(exc, "code", 0) == 429:
                         raise
@@ -250,8 +262,7 @@ def collect(repo, data, opts, old, related):
             return
         count -= 1
         try:
-            text = read(
-                repo,
+            text = fetch(
                 p,
                 data["head"] if side == "head" else base,
                 opts["max_file_size_kb"] * 1024,

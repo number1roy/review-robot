@@ -1,5 +1,6 @@
 import argparse
 import events
+import efficiency
 import context
 from verification.evidence import digest
 from events import command as command
@@ -137,6 +138,15 @@ class Twin:
         if memory:
             memory.opts=self.opts
         old=memory.previous if memory and not memory.fresh else {}
+        contract=reports.fingerprint(kind,'',meta)
+        if cmd=='recheck' and self.opts['focused_recheck'] and not skipped and meta.get('base'):
+            focus=efficiency.focus(old,files,contract)
+            if focus:
+                data.update(files=focus,focused=True)
+                prefix=f'聚焦复检覆盖 {len(focus)}/{len(files)} 个文件，未重评整个 PR。'
+        if self.opts['cache_context'] and cmd!='review fresh' and hasattr(repo,'__dict__'):
+            data['_cache']=vars(repo).get('evidence_cache')
+            data['_fingerprint']=fp
         data['context']=context.collect(repo,data,self.opts,old,related)
         token=review_memory.current.set(memory)
         try:
@@ -146,7 +156,9 @@ class Twin:
                 stats.update(data.get('_quality',{}))
         finally:
             review_memory.current.reset(token)
-        audit=memory.audit if memory else None
+        audit=memory.audit if memory and not data.get('focused') else None
+        if memory and memory.result and not since and not skipped and not memory.result.get('partial'):
+            memory.result.update(diff_hashes=efficiency.hashes(files),contract=contract)
         if cmd=='score':
             if not audit:
                 raise ValueError('missing score record')
@@ -285,7 +297,8 @@ class Twin:
         return row
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
-        stats={'calls':0}
+        started=time.monotonic()
+        stats=dict(calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)
@@ -295,7 +308,7 @@ class Twin:
             else:
                 status = self.perform(repo, cid, n, cmd, sha, answer)
         except Exception as exc:
-            status = 'failed' if attempts >= self.settings.max_retries else 'pending'
+            status = 'failed' if attempts >= self.settings.max_retries or isinstance(exc,efficiency.BudgetExceeded) else 'pending'
             wait = backoff(exc,self.settings.retry_delay,attempts)
             ready = time.time()+wait
             error = label(exc)
@@ -303,6 +316,7 @@ class Twin:
                 throttle(self.db,repo,exc,wait)
             logging.warning('%s #%s %s %s',repo.key,n,error,status)
         finally:
+            stats['elapsed_ms']=round((time.monotonic()-started)*1000)
             agent.deadline.reset(token)
             agent.usage.reset(meter)
         with self.db:

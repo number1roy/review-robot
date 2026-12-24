@@ -43,6 +43,8 @@ class Repo:
             if not self.token:
                 raise ValueError('缺少 ' + self.platform.upper() + '_TOKEN 或钥匙串凭证')
         self.http = build_opener(NoRedirect())
+        from efficiency import Cache
+        self.evidence_cache=Cache()
 
     def worker_copy(self):
         other = copy.copy(self)

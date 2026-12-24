@@ -23,7 +23,7 @@ def fingerprint(kind,head,meta):
         fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
-    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'planning.py',ROOT/'module.json']
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:

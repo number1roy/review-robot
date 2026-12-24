@@ -1,0 +1,59 @@
+"""Process-local immutable evidence cache and conservative recheck scope."""
+
+from collections import OrderedDict
+from threading import Lock
+from verification.evidence import digest
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+def available(stats, reserve=0):
+    if not stats:
+        return True
+    return stats["calls"] + reserve < stats.get("max_model_calls", 10) and stats.get(
+        "input_tokens", 0
+    ) + stats.get("output_tokens", 0) < stats.get("token_budget", 350000)
+
+
+class Cache:
+    def __init__(self, capacity=128):
+        self.capacity = capacity
+        self.entries = OrderedDict()
+        self.lock = Lock()
+
+    def get(self, key, load, stats=None):
+        with self.lock:
+            if key in self.entries:
+                self.entries.move_to_end(key)
+                if stats is not None:
+                    stats["cache_hits"] = stats.get("cache_hits", 0) + 1
+                return self.entries[key]
+        value = load()
+        with self.lock:
+            self.entries[key] = value
+            if len(self.entries) > self.capacity:
+                self.entries.popitem(last=False)
+        return value
+
+
+def hashes(files):
+    return {f["path"]: digest(f["diff"]) for f in files}
+
+
+def focus(previous, files, contract):
+    """Compare complete PR manifests, never infer a deleted or unlocated old finding."""
+    prior = previous.get("diff_hashes", {})
+    if not previous.get("open") or not prior or previous.get("contract") != contract:
+        return []
+    current = hashes(files)
+    if len(current) != len(files) or not prior.keys() <= current.keys():
+        return []
+    paths = {p for p, h in current.items() if prior.get(p) != h}
+    for ident, issue in previous["open"].items():
+        loc = previous.get("anchors", {}).get(ident)
+        if not loc or loc[0] not in current or "P0" in issue or "P1" in issue:
+            return []
+        paths.add(loc[0])
+    return [f for f in files if f["path"] in paths] if len(paths) < len(files) else []
