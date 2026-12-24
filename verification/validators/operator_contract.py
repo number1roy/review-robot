@@ -6,9 +6,20 @@ def validate(r, files):
     # A witness for a specified contract only. Never infer device behavior from arithmetic.
     op = r["op"]
     if op == "symbol":
-        return compare(r["symbol"] in files[r["source"]], r["symbol"] in files[r["path"]])
+        return compare(
+            r["symbol"] in files[r["source"]], r["symbol"] in files[r["path"]]
+        )
+    if op == "marker":
+        line = files[r["path"]].splitlines()[r["line"] - 1]
+        if r["symbol"] in line:
+            return dict(
+                result="inconclusive", actual=r["symbol"], reason="source marker only"
+            )
+        return unknown("missing marker")
     args = r["values"]
-    if not 1 <= len(args) <= 16 or any(type(x) != int or not 0 < x <= 2**40 for x in args):
+    if not 1 <= len(args) <= 16 or any(
+        type(x) != int or not 0 < x <= 2**40 for x in args
+    ):
         return unknown("invalid dimensions")
     if op == "tail":
         total, size = args

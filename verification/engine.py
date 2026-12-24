@@ -41,6 +41,7 @@ def worker(payload, timeout):
 
 class Engine:
     def __init__(self, data, opts):
+        self.changes = data.get("files", [])
         self.opts = opts
         self.used = 0
         self.records = []
@@ -74,8 +75,11 @@ class Engine:
             opts["total_timeout"] - self.used,
             agent.remaining(5),
         )
+        executed = False
         if name not in NAMES or not opts["local_enabled"]:
             result = unknown("unsupported or disabled")
+        elif r.get("path") not in files:
+            result = unknown("source unavailable")
         elif (
             len(self.records) >= opts["max_verifications_per_review"] or remaining <= 0
         ):
@@ -91,6 +95,7 @@ class Engine:
         else:
             try:
                 fn = worker if opts["cache_results"] else worker.__wrapped__
+                executed = True
                 result = fn(payload, remaining)
             except (subprocess.SubprocessError, RuntimeError, ValueError, OSError) as e:
                 result = dict(result="error", reason=type(e).__name__)
@@ -98,6 +103,7 @@ class Engine:
         self.used += elapsed
         record = dict(
             self.version,
+            executed=executed,
             validator=name,
             scope=dict(path=r.get("path"), operation=r.get("op", name)),
             validator_version=VERSION,
@@ -163,10 +169,13 @@ class Engine:
                 )
         return facts
 
-    def preflight(self):
+    def preflight(self, operators=()):
         """Context facts only. Never convert an unmatched sample directly into a defect."""
         facts = []
+        limit = max(1, self.opts["max_verifications_per_review"] // 2)
         for p, s in self.files.items():
+            if len(self.records) >= limit:
+                break
             if p.endswith((".yaml", ".yml", ".json")) and p in self.context.get(
                 "changed", []
             ):
@@ -184,6 +193,8 @@ class Engine:
                         path = (
                             ".agents/skills/profiling-collect/scripts/" + stem + ".py"
                         )
+                        if len(self.records) >= limit:
+                            break
                         row = self.run(
                             "path",
                             dict(
@@ -201,4 +212,23 @@ class Engine:
                             ),
                         )
                         facts.append([hook, path, row.get("actual", "unknown")])
+        from .automatic import requests
+
+        # Reserve half the budget for history and finding-specific questions.
+        limit = self.opts["max_verifications_per_review"]
+        for request in requests(
+            self.files, self.changes, {h["path"] for h in operators}
+        ):
+            if len(self.records) >= max(1, limit // 2):
+                break
+            row = self.run("auto", request)
+            facts.append(
+                dict(
+                    request=request,
+                    result=row["result"],
+                    actual=row.get("actual"),
+                    expected=row.get("expected"),
+                    reason=row.get("reason"),
+                )
+            )
         return facts

@@ -10,18 +10,52 @@ import sqlite3
 def aggregate(db):
     stats = Counter()
     prs = set()
+    validators = {}
+    grades = Counter()
+    latency = []
     for repo, n, raw, history in db.execute("""SELECT t.repo,t.pr,m.data,t.review_json
         FROM telemetry m JOIN tasks t USING(repo,task_id) WHERE t.status='done'"""):
         a = json.loads(raw)
         stats["calls"] += a.get("calls", 0)
+        if a.get("coverage"):
+            grades[a["coverage"]] += 1
         if not history:
             continue
         prs.add((repo, n))
+        if "elapsed_ms" in a:
+            latency.append(a["elapsed_ms"])
+        stats["reviews"] += 1
+        stats["scored"] += int(
+            json.loads(history).get("score") is not None
+            and json.loads(history).get("mode") != "incremental"
+        )
         stats.update(a.get("counts", {}))
-        for key in ("candidates", "independent", "reversed", "input_tokens", "output_tokens"):
+        for key in (
+            "candidates",
+            "independent",
+            "reversed",
+            "input_tokens",
+            "output_tokens",
+        ):
             stats[key] += a.get(key, 0)
         for rec in a.get("checks", []):
             stats["local_ms"] += rec["elapsed_ms"]
+            if "executed" in rec:
+                group = (
+                    "candidate"
+                    if rec["finding_id"].startswith("N")
+                    else (
+                        "auto"
+                        if rec["finding_id"] in ("auto", "parse", "path")
+                        else "history"
+                    )
+                )
+                key = group + "/" + rec["validator"]
+                counter = validators.setdefault(key, Counter())
+                counter["applicable"] += 1
+                counter["executed"] += int(rec["executed"])
+                counter["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
+                counter["refuted"] += int(rec["result"] == "refuted")
             if rec["finding_id"].startswith("N"):
                 stats["applicable"] += 1
                 stats["conclusive"] += int(rec["result"] in ("confirmed", "refuted"))
@@ -31,15 +65,23 @@ def aggregate(db):
     def ratio(a, b):
         return round(a / b, 4) if b else None
 
-    verified = sum(stats["history_" + s] for s in ("open", "fixed", "regressed", "false_positive"))
+    verified = sum(
+        stats["history_" + s] for s in ("open", "fixed", "regressed", "false_positive")
+    )
     return dict(
         counts=dict(stats),
         prs=len(prs),
+        coverage=dict(grades),
+        validators=validators,
+        score_rate=ratio(stats["scored"], stats["reviews"]),
+        p95_ms=sorted(latency)[(95 * len(latency) - 1) // 100] if latency else None,
         suppressed_rate=ratio(stats["low_value"], stats["candidates"]),
         local_coverage=ratio(stats["conclusive"], stats["applicable"]),
         independent_reversal=ratio(stats["reversed"], stats["independent"]),
         false_positive_rate=ratio(stats["history_false_positive"], verified),
-        fixed_rate=ratio(stats["history_fixed"], verified - stats["history_false_positive"]),
+        fixed_rate=ratio(
+            stats["history_fixed"], verified - stats["history_false_positive"]
+        ),
         findings_per_pr=ratio(stats["publish"], len(prs)),
         reported_tokens_per_finding=ratio(
             stats["input_tokens"] + stats["output_tokens"], stats["publish"]
