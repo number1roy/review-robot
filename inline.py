@@ -90,6 +90,7 @@ def bind(memory, plan):
     old = memory.previous.get('anchors',{})
     current = memory.result
     active = {k:v for k,v in old.items() if k in current['open']}
+    active.update(current.pop("matched_anchors",{}))
     send = []
     for item in plan:
         ident = current.get("ids",{}).get(str(item["index"]),f"R{current['round']}-{item['index']}")
@@ -98,6 +99,8 @@ def bind(memory, plan):
                for k,v in active.items()):
             continue
         active[ident]=location
+        if ident in memory.reused:
+            continue
         send.append(dict(item,issue=ident))
     current['anchors']=active
     return send
@@ -132,10 +135,10 @@ def deliver(twin,repo,n,cid,head,base,plan,current=None):
                 item.update(state='sent',receipt=str(found['id']))
                 save()
                 continue
-        if repo.head(n)!=head or repo.snapshot.get('base')!=base:
-            return False
         if current and not current():
             return None
+        if repo.head(n)!=head or repo.snapshot.get('base')!=base:
+            return False
         item['state']='sending'
         save()
         try:

@@ -9,3 +9,4 @@ root 填稳定的根因符号及错误条件，不含行号。仅同一处修复
 verification 填 none 或适用验证器名，arguments 填 JSON 对象字符串，包含 basis（具体契约依据），没有时填 {}。无权执行任何命令。
 旧问题状态 open 仅用于问题确实成立。原判断错误标 false_positive，需求失效标 obsolete，已证实修复标 fixed，证据不足 unknown，确认回归 regressed。
 不要把原有行为当成需求，优先比对关联验收标准。按单条证据判定，其他文件未覆盖不影响已确认修复。缺自动化用例需指明未覆盖的实际风险。
+verification_required 表示本地验证是否是确认该缺陷的必要条件。必须依靠验证才能证明的事实填 true 并选择对应验证器。源码已直接证明、验证仅作补充时填 false。verification=none 时填 false。不能取得必要证据时保留待核实，不能因验证失败扣分。

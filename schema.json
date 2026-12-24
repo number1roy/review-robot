@@ -34,7 +34,8 @@
           "arguments",
           "introduced_by_pr",
           "design_conflict",
-          "complex"
+          "complex",
+          "verification_required"
         ],
         "properties": {
           "severity": {
@@ -116,6 +117,9 @@
             "type": "boolean"
           },
           "complex": {
+            "type": "boolean"
+          },
+          "verification_required": {
             "type": "boolean"
           }
         }

@@ -28,6 +28,27 @@ class Memory:
     opts: dict = field(default_factory=dict)
     fresh: bool = False
     last_round: int = 0
+    receipts: dict = field(default_factory=dict)
+    reused: dict = field(default_factory=dict)
+
+    def load_receipts(self,db,repo,pr,head,base):
+        # Partial fresh/incremental results never replace the active thread.
+        if self.last_round <= self.previous.get("round",0):
+            return
+        rows=db.execute("""SELECT task_id,review_json,inline_json FROM tasks
+            WHERE repo=? AND pr=? AND sha=? AND base IS ? AND status='done'
+            AND cmd IN ('review fresh','incremental') AND baseline=0
+            AND review_json IS NOT NULL AND inline_json IS NOT NULL""",(repo,pr,head,base))
+        for task,raw,plan in rows:
+            prior=json.loads(raw)
+            if prior.get("round",0)<=self.previous.get("round",0):
+                continue
+            for item in json.loads(plan):
+                key=item["issue"]
+                sig=prior.get("signatures",{}).get(key)
+                if sig and item.get("state")=="sent" and key in prior.get("ids",{}).values():
+                    identity=(sig["evidence"],sig["line"])
+                    self.receipts[identity]=None if identity in self.receipts else (key,[task,head])
 
     @classmethod
     def load(cls, db, path, repo, pr, fresh=False):
@@ -66,6 +87,10 @@ class Memory:
         active = {}
         archive=dict(previous.get('archive',{}))
         roots=dict(previous.get('roots',{}))
+        roots.update(answer.get('aliases',{}))
+        signatures=dict(previous.get("signatures",{}))
+        for key,(sig,_) in answer.get("matched",{}).items():
+            signatures[key]=sig
         ids={}
         labels={'fixed':'已修复','open':'仍存在','unknown':'待核实','obsolete':'已失效',
                 'false_positive':'已撤销（原检视误报）','regressed':'再次出现'}
@@ -88,6 +113,13 @@ class Memory:
             prefix='T' if self.ephemeral else 'R'
             key=answer.get('regressions',{}).get(str(i),f'{prefix}{cycle}-{i}')
             ids[str(i)]=key
+            sig=answer.get("signatures",{}).get(str(i))
+            receipt=self.receipts.get((sig["evidence"],sig["line"])) if sig else None
+            if receipt and key not in archive and receipt[0] not in archive and receipt[0] not in active:
+                key,origin=receipt
+                self.reused[key]=origin
+                ids[str(i)]=key
+                lines.append(f"{key} 已有同版本行内意见")
             if key in archive:
                 archive.pop(key)
                 verified[key]=dict(status='regressed',evidence=text)
@@ -95,10 +127,14 @@ class Memory:
             root=answer.get('roots',{}).get(str(i))
             if root:
                 roots[root]=key
+            if str(i) in answer.get("signatures",{}):
+                signatures[key]=answer["signatures"][str(i)]
             active[key]=text
         self.result = dict(round=cycle, head=data['head'], base=data.get('snapshot',{}).get('base'),
                            score=score, weights=weights, roots=roots, archive=archive, ids=ids,
                            partial=bool(partial),mode=data.get('command'), open=active, checks=verified, rebuilt=self.rebuilt)
+        self.result["signatures"]=signatures
+        self.result["matched_anchors"]={k:a for k,(_,a) in answer.get("matched",{}).items()}
         if self.fresh or previous.get('work_id'):
             self.result['work_id']=self.directory.name
         if self.fresh:

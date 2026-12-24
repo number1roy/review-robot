@@ -125,6 +125,7 @@ class Twin:
             memory=review_memory.Memory(Path('.'),json.loads(last[0]) if last else {},ephemeral=True)
         elif str(self.path)!=':memory:' or cmd=='incremental':
             memory=review_memory.Memory.load(self.db,self.path,repo.key,n,cmd=='review fresh')
+            memory.load_receipts(self.db,repo.key,n,head,meta.get('base'))
         if since:
             data.update(since=since,files=changes,full_files=files,skipped=0)
         if memory:
@@ -210,6 +211,7 @@ class Twin:
                 if sid:
                     origins={k:v for k,v in memory.previous.get("origins",{}).items()
                              if k in memory.result["open"]}
+                    origins.update(memory.reused)
                     origins.update({item["issue"]:[cid,head] for item in plan})
                     memory.result["origins"]=origins
                     if artifact:
@@ -219,10 +221,10 @@ class Twin:
                                 baseline=?,artifact_kind=?,fingerprint=?,artifact=? WHERE repo=? AND task_id=?""",
                                 (answer,sid,record,json.dumps(plan,ensure_ascii=False),int(advance),kind,fp,
                                  json.dumps(artifact,ensure_ascii=False) if artifact else None,*key))
-        if repo.head(n) != head or getattr(repo, 'snapshot', {}).get('base') != base:
-            return 'stale'
         if not events.current(self,repo,n,cid,cmd):
             return 'superseded'
+        if repo.head(n) != head or getattr(repo, 'snapshot', {}).get('base') != base:
+            return 'stale'
         if plan:
             delivered = inline.deliver(self,repo,n,cid,head,base,plan,
                                        lambda: events.current(self,repo,n,cid,cmd))
@@ -231,8 +233,6 @@ class Twin:
             if not delivered:
                 return 'stale'
             if self.publish:
-                if repo.head(n)!=head or repo.snapshot.get('base')!=base:
-                    return 'stale'
                 fallback=[x for x in plan if x.get('state')=='fallback']
                 if fallback:
                     info='\n'.join(f"- {x['issue']} · `{x['path']}:{x['line']}` · "+x['body'].replace('\n',' ')
@@ -245,8 +245,11 @@ class Twin:
                         with self.db:
                             self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND task_id=?',(answer,*key))
         if self.publish:
-            if plan and not events.current(self,repo,n,cid,cmd):
-                return 'superseded'
+            if plan:
+                if not events.current(self,repo,n,cid,cmd):
+                    return 'superseded'
+                if repo.head(n)!=head or repo.snapshot.get('base')!=base:
+                    return 'stale'
             repo.post(n, answer)
         else:
             print(f'[预览] {repo.key} #{n}\n{answer}', flush=True)

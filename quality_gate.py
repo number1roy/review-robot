@@ -125,6 +125,42 @@ def grade(answer, refs, checks, blocked, known=None):
             used.update(valid)
 
 
+def identity(f, index, hunks):
+    """Use evidence independent of the model's free-form root description."""
+    line = inline.anchor(index, f)
+    if not line:
+        return None
+    fields = ("path", "code", "title", "category", "trigger", "impact", "evidence")
+    evidence = digest([f[k].strip() for k in fields])
+    # Only accept a move when the complete hunk around a unique added line survived.
+    move = None
+    if list(index[f["path"]].values()).count(f["code"].strip()) == 1:
+        move = hunks.get((f["path"], line))
+    return dict(line=line, evidence=evidence, move=move)
+
+
+def historical_match(f, sig, previous, old, files):
+    if not sig:
+        return None
+    matches = []
+    for key, anchor in previous.get("anchors", {}).items():
+        if key not in old or len(anchor) < 4 or anchor[0] != f["path"]:
+            continue
+        prior = previous.get("signatures", {}).get(key)
+        if prior:
+            if prior["evidence"] == sig["evidence"] and (
+                prior["line"] == sig["line"]
+                or (sig["move"] and prior.get("move") == sig["move"])
+            ):
+                matches.append(key)
+        elif anchor == [f["path"], sig["line"], f["code"].strip(), f["title"].strip()]:
+            # Older releases stored only the rendered issue and exact anchor.
+            texts, _ = inline.prepare(files, [f])
+            if texts and texts[0] == old[key]:
+                matches.append(key)
+    return matches[0] if len(matches) == 1 else None
+
+
 def apply(answer, data, previous, engine, invoke, path, packet, operators):
     opts = engine.opts
     findings = answer.get("findings", [])
@@ -160,6 +196,16 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
                 challenge[key] = {"prior_issue": text}
     paths = {x["path"] for x in data.get("files", [])}
     index = {x["path"]: inline.additions(x["diff"]) for x in data.get("files", [])}
+    hunks = {}
+    if findings:
+        for file in data.get("files", []):
+            for hunk in re.split(r"(?m)(?=^@@ )", file["diff"]):
+                if not hunk.startswith("@@ "):
+                    continue
+                stamp = digest(hunk.partition("@@ ")[2].partition("@@")[2])
+                for line in inline.additions(hunk):
+                    hunks[file["path"], line] = stamp
+    previous_roots = previous.get("roots", {})
     for i, f in sorted(enumerate(findings, 1), key=lambda pair: pair[1]["severity"]):
         key = "N" + str(i)
         reason = filter_reason(f, opts, paths)
@@ -184,7 +230,10 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
             decisions[key] = "merged:" + roots[root]
             continue
         roots[root] = key
-        candidates[key] = (f, root)
+        sig = identity(f, index, hunks)
+        match = previous_roots.get(root)
+        if not match:
+            match = historical_match(f, sig, previous, old, data["files"])
         result = None
         if f["verification"] != "none":
             try:
@@ -199,10 +248,10 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
                 result = engine.run(key, req)["result"]
             except (ValueError, TypeError):
                 result = "inconclusive"
-        prior_id = previous.get("roots", {}).get(root)
-        prior_text = old.get(prior_id) or previous.get("archive", {}).get(
-            prior_id, {}
-        ).get("issue", "")
+        candidates[key] = (f, root, sig, match, result)
+        prior_text = old.get(match) or previous.get("archive", {}).get(match, {}).get(
+            "issue", ""
+        )
         if (
             re.search(r"\bP[01]\b", prior_text)
             or f["severity"] in opts["verify_severities"]
@@ -259,6 +308,10 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
     refs = {}
     result_roots = {}
     previous_roots = previous.get("roots", {})
+    display = {}
+    signatures = {}
+    matched = {}
+    aliases = {}
     archived = previous.get("archive", {})
     regressions = {}
     pending = [
@@ -267,19 +320,25 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         if decisions.get("N" + str(idx)) in ("insufficient", "unverified_path")
         and f["severity"] in ("P0", "P1")
     ]
-    for key, (f, root) in candidates.items():
+    for key, (f, root, sig, match, local) in candidates.items():
         v = verdicts.get(key)
-        local = next(
-            (e["result"] for e in engine.records if e["finding_id"] == key), None
-        )
         # A fact about syntax, a path or one example cannot decide an unrelated claim.
         relation = (v or {}).get("local_relation", "uncertain")
         conflict_local = local in ("confirmed", "refuted") and relation != "unrelated"
-        if key in challenge and (
-            not v
-            or v["status"] != "open"
-            or conflict(v)
-            or (conflict_local and local == "refuted")
+        # Legacy responses did not label supplemental checks.
+        required = f.get(
+            "verification_required",
+            f["verification"] != "none" and relation != "unrelated",
+        )
+        missing = required and (local != "confirmed" or (v and relation != "direct"))
+        if missing or (
+            key in challenge
+            and (
+                not v
+                or v["status"] != "open"
+                or conflict(v)
+                or (conflict_local and local == "refuted")
+            )
         ):
             decisions[key] = (
                 "refuted"
@@ -288,25 +347,11 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
                 and not (conflict_local and local == "confirmed")
                 else "unverified"
             )
-            if decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
+            if decisions[key] == "unverified" and missing:
+                pending.append(f["path"] + " 缺少必要的本地验证证据")
+            elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
                 pending.append(f["path"] + " 相关高风险判断缺少一致证据")
             continue
-        match = previous_roots.get(root)
-        if not match:
-            # V5 has no root fingerprints. Only an exact, unambiguous anchor can match.
-            location = [
-                f["path"],
-                inline.anchor(index, f),
-                f["code"].strip(),
-                f["title"].strip(),
-            ]
-            legacy = [
-                k
-                for k, a in previous.get("anchors", {}).items()
-                if k in old and k not in previous_roots.values() and a == location
-            ]
-            if location[1] and len(legacy) == 1:
-                match = legacy[0]
         if match in old:
             if (
                 match in history
@@ -314,6 +359,8 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
                 and data.get("command") != "review fresh"
             ):
                 decisions[key] = "unverified"
+                if f["severity"] in ("P0", "P1"):
+                    pending.append("高风险候选与历史结论尚未核实")
                 continue
             if match in history and history[match]["status"] in CLOSED:
                 decisions[key] = "unverified"
@@ -324,6 +371,12 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
                 continue
             if data.get("command") == "review fresh":
                 history[match] = dict(id=match, status="open", evidence=f["evidence"])
+            if sig:
+                matched[match] = (
+                    sig,
+                    [f["path"], sig["line"], f["code"].strip(), f["title"].strip()],
+                )
+            aliases[root] = match
             decisions[key] = "existing:" + match
             refs[key] = match
             continue
@@ -331,7 +384,11 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         if match in archived and archived[match]["status"] == "fixed":
             regressions[str(idx)] = match
         kept.append(f)
-        refs[key] = "N" + str(idx)
+        # Grade in the original candidate namespace. Compact IDs are for rendering only.
+        refs[key] = key
+        display[key] = "N" + str(idx)
+        if sig:
+            signatures[str(idx)] = sig
         result_roots[str(idx)] = root
         decisions[key] = "publish"
     for key, val in decisions.items():
@@ -359,6 +416,8 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
             },
             decisions,
         )
+        for row in answer.get("ratings", []):
+            row["refs"] = [display.get(ref, ref) for ref in row["refs"]]
         if (
             not kept
             and not any(c["status"] in ("open", "regressed") for c in history.values())
@@ -366,6 +425,9 @@ def apply(answer, data, previous, engine, invoke, path, packet, operators):
         ):
             answer["recommendation"] = "需人工确认"
     answer.update(
+        signatures=signatures,
+        matched=matched,
+        aliases=aliases,
         findings=kept,
         followup=list(history.values()),
         roots=result_roots,
