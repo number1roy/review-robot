@@ -44,6 +44,7 @@
     "focused_recheck": false,
     "max_model_calls": 10,
     "token_budget": 350000,
+    "session_input_limit": 100000,
     "cache_context": true
   },
   "quality_gate": {

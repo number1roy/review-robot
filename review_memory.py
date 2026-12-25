@@ -28,6 +28,7 @@ class Memory:
     opts: dict = field(default_factory=dict)
     fresh: bool = False
     last_round: int = 0
+    last_input: int = 0
     receipts: dict = field(default_factory=dict)
     reused: dict = field(default_factory=dict)
 
@@ -52,7 +53,7 @@ class Memory:
 
     @classmethod
     def load(cls, db, path, repo, pr, fresh=False):
-        row = db.execute("""SELECT session_id,review_json FROM tasks
+        row = db.execute("""SELECT session_id,review_json,task_id FROM tasks
             WHERE repo=? AND pr=? AND status='done' AND review_json IS NOT NULL AND (cmd NOT IN ('review fresh','incremental') OR baseline=1)
             ORDER BY completed DESC,rowid DESC LIMIT 1""", (repo,pr)).fetchone()
         root = Path(str(path)+'.work').resolve()
@@ -71,7 +72,14 @@ class Memory:
                 raise ValueError('session symlink')
         last=db.execute("""SELECT review_json FROM tasks WHERE repo=? AND pr=? AND status='done'
             AND review_json IS NOT NULL ORDER BY completed DESC,rowid DESC LIMIT 1""",(repo,pr)).fetchone()
-        return cls(directory,previous,thread_id(row[0]) if row and not fresh else '',fresh=fresh,
+        last_input=0
+        if row and not fresh:
+            metric=db.execute("SELECT data FROM telemetry WHERE repo=? AND task_id=?", (repo,row[2])).fetchone()
+            if metric:
+                stages=json.loads(metric[0]).get('stages',{})
+                last_input=sum(stages.get(name,{}).get('input_tokens',0)
+                               for name in ('review','supplement','incremental'))
+        return cls(directory,previous,thread_id(row[0]) if row and not fresh else '',fresh=fresh,last_input=last_input,
                    last_round=json.loads(last[0]).get('round',0) if last else 0)
 
     def record(self, data, answer, score, weights, partial):
@@ -108,6 +116,11 @@ class Memory:
             else:
                 archive[key]=dict(status=status,issue=issue)
             reason=' '.join(proof.split())[:140] if proof else '本轮没有独立确认该项'
+            initial=check.get('initial')
+            if initial and status=='unknown' and initial['status'] in labels:
+                verified[key]['initial']=initial
+                detail=' '.join(initial['evidence'].split())[:120]
+                reason=f"{reason}，主检视初判{labels[initial['status']]}（{detail}）"
             lines.append(f'{key} {labels[status]} · {reason}')
         for i,text in enumerate(answer['findings'],1):
             prefix='T' if self.ephemeral else 'R'

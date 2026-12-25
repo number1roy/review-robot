@@ -7,6 +7,7 @@ import subprocess
 import re
 import inline
 import planning
+import efficiency
 from verification.evidence import digest
 
 ROOT = Path(__file__).resolve().parent
@@ -301,6 +302,7 @@ def apply(
         ):
             challenge[key] = f
     verdicts = {}
+    failure = "独立复核缺少有效证据" if opts["independent_verification"] else "独立复核未启用"
     if opts["independent_verification"] and challenge:
         import agent
 
@@ -312,6 +314,10 @@ def apply(
                 verdicts.update(verify(remaining, packet, engine.records, invoke, path))
             except agent.RateLimited:
                 raise
+            except efficiency.BudgetExceeded:
+                reason = (agent.usage.get() or {}).get("budget_reason")
+                failure = "独立复核调用次数已用尽" if reason == "calls" else "独立复核 Token 预算已用尽"
+                break
             except (
                 ValueError,
                 KeyError,
@@ -319,15 +325,20 @@ def apply(
                 OSError,
                 TimeoutError,
                 subprocess.TimeoutExpired,
-            ):
+            ) as exc:
+                failure = ("独立复核超时" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
+                           else "独立复核执行异常")
                 # Preserve the main pass only when the overall task still has time.
                 agent.remaining(1)
                 break
     for key in old:
         if key in challenge:
-            history[key] = verdicts.get(
-                key, dict(id=key, status="unknown", evidence="独立核实证据不足")
-            )
+            initial = history.get(key)
+            c = verdicts.get(key, dict(id=key, status="unknown", evidence=failure))
+            if (c["status"] == "unknown" and initial and initial["status"] != "unknown"
+                    and initial["evidence"].strip() and not conflict(initial)):
+                c = dict(c, initial=dict(status=initial["status"], evidence=initial["evidence"]))
+            history[key] = c
         c = history.setdefault(
             key, dict(id=key, status="unknown", evidence="缺少复核证据")
         )
@@ -356,6 +367,10 @@ def apply(
         if decisions.get(candidate_id(idx)) in ("insufficient", "unverified_path")
         and f["severity"] in ("P0", "P1")
     ]
+    if any(k in challenge and k not in verdicts for k in old):
+        pending.append(failure)
+    elif any(c.get("initial") for c in history.values()):
+        pending.append("历史问题的主检视初判尚未得到独立确认")
     for ident, item in (proposals or {}).items():
         v = verdicts.get(ident)
         if not v or v["status"] != "resolved" or not planning.coherent(v["evidence"]):

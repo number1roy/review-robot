@@ -1,6 +1,6 @@
-# Review Robot v6.2.2
+# Review Robot v6.6.2
 
-This development branch includes 6.6.2. See [configuration and evaluation](docs/v6.6.md). The clone command installs the published stable release.
+This development branch includes 6.6.3. See [configuration and evaluation](docs/v6.6.md). The clone command installs the published stable release.
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 
@@ -9,7 +9,7 @@ A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a
 Use macOS or Linux with Python 3.9+, venv, Git 2.25+ and a signed-in Codex CLI. The CLI must support structured output, ephemeral runs and session resume. Provide a token for the target platform with repository and PR read access. Publishing requires both conversation and inline comment permissions.
 
 ```bash
-git clone --branch v6.2.2 https://github.com/number1roy/review-robot.git
+git clone --branch v6.6.2 https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py --check
 python3 deploy.py

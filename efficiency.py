@@ -9,12 +9,29 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
-def available(stats, reserve=0):
+def allocate(stats, chars, issues):
+    """Partition the soft budget before optional work. Never raise the call cap."""
+    total = stats["token_budget"]
+    stats["verify_reserve"] = min(total // 3, 16000 + chars // 2 + 3000 * issues)
+    stats["main_estimate"] = min(total // 2, 20000 + chars // 2 + 1500 * issues)
+
+
+def available(stats, reserve=0, stage="", estimate=0):
     if not stats:
         return True
-    return stats["calls"] + reserve < stats.get("max_model_calls", 10) and stats.get(
-        "input_tokens", 0
-    ) + stats.get("output_tokens", 0) < stats.get("token_budget", 350000)
+    if stats["calls"] + reserve >= stats.get("max_model_calls", 10):
+        return False
+    budget = stats.get("token_budget", 350000)
+    reserved = stats.get("verify_reserve", 0)
+    used = stats.get("input_tokens", 0) + stats.get("output_tokens", 0)
+    if stage == "verify" and reserved:
+        # A single main invocation can overshoot. Charge verification separately.
+        meter = stats.get("stages", {}).get("verify", {})
+        verified = meter.get("input_tokens", 0) + meter.get("output_tokens", 0)
+        return verified < reserved or used < budget
+    if stage in ("review", "incremental"):
+        return used < budget
+    return used + estimate < budget - reserved
 
 
 class Cache:

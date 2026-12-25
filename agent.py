@@ -72,7 +72,7 @@ def invoke(prompt, path, schema):
                 cmd.append(review_memory.thread_id(sid))
             cmd.append('-')
             if stats is not None:
-                if not efficiency.available(stats):
+                if not efficiency.available(stats, stage=stage):
                     stats['blocked_stage']=stage
                     stats['budget_reason']='calls' if stats['calls']>=stats.get('max_model_calls',10) else 'tokens'
                     raise efficiency.BudgetExceeded('model budget exhausted')
@@ -240,12 +240,23 @@ def review(data, path='auto'):
     selected,topics,uncertain=route(data,path)
     rules=skill('imreview-v2',['snapshot-and-safety','direct-protocol','semantic-coverage',
             'claim-evidence','finding-verification','pr-feedback','review-score'])
+    common_rules=rules
     if selected:
         rules += '\n以下专项仅用于选中算子片段，不能扩大到其他改动。\n'+skill('ascend-op-review',['contracts', *topics])
     logging.info('imreview-v2 operator_hunks=%d uncertain=%s',len(selected),uncertain)
     memory = review_memory.current.get()
     previous = memory.previous if memory else {}
     opts=(memory.opts if memory else None) or options()
+    stats=usage.get()
+    chars=sum(len(f['diff']) for f in data.get('files',[]))
+    if stats is not None and opts['independent_verification'] and 'token_budget' in stats:
+        efficiency.allocate(stats,chars,0 if memory and memory.fresh else len(previous.get('open',{})))
+    if memory and memory.sid and not memory.ephemeral and memory.last_input >= opts['session_input_limit']:
+        # Keep issue IDs, anchors and receipts, but do not resume an oversized transcript.
+        memory.sid=''
+        memory.rebuilt=True
+        if stats is not None:
+            stats['session_rotated']=True
     engine=Engine(data,opts)
     if opts['local_enabled']:
         data['verification_facts']=engine.preflight(selected)
@@ -293,7 +304,8 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     batches=planning.groups(data.get('files',[]),opts['module_chars'],opts['max_modules'])
     modules=[]
     if len(batches)>1 and not incremental and efficiency.available(usage.get(),len(batches)+1):
-        modules=planning.summarize(packet,batches,selected,rules,path,invoke)
+        modules=planning.summarize(packet,batches,selected,rules,path,invoke,common_rules,stats)
+    if modules:
         packet['modules']=modules
         prompt += ('modules 是各分段候选与接口契约。结合原始差异核实每条候选、检查跨模块调用与注册、'
                    '上游校验与测试；相同根因统一用责任文件路径::根因，统一评分。未解决的关键缺口必须标 partial。\n')
@@ -306,7 +318,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     answer=invoke(prompt,path,'incremental.json' if incremental else 'schema.json')
     stages=list(modules)
     needs,_=planning.gap_review(packet,answer)
-    if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(usage.get(),1) and data.get('_supplement') and not incremental and not data.get('skipped'):
+    if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(stats,1,estimate=(stats or {}).get('main_estimate',0)) and data.get('_supplement') and not incremental and not data.get('skipped'):
         extra=data['_supplement'](' '.join([answer.get('gap',''),*needs]))
         if extra:
             stages.append(answer)

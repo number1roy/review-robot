@@ -1,6 +1,6 @@
-# Review Robot · ReviewTwin V6.2.2
+# Review Robot · ReviewTwin V6.6.2
 
-当前开发分支为 V6.6.2，见[配置与验证说明](docs/v6.6.md)。以下克隆命令安装已发布的稳定版。
+当前开发分支为 V6.6.3，见[配置与验证说明](docs/v6.6.md)。以下克隆命令安装已发布的稳定版。
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
@@ -23,7 +23,7 @@
 ### 2. 启动向导
 
 ```bash
-git clone --branch v6.2.2 https://github.com/number1roy/review-robot.git
+git clone --branch v6.6.2 https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py
 ```
