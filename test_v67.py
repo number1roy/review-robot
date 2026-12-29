@@ -71,7 +71,7 @@ def envelope(answer):
 
 class Provider(TestCase):
     def test_all_schemas(self):
-        for name in ("route", "module", "schema", "verify", "incremental", "summary"):
+        for name in ("route", "module", "schema", "verify", "incremental", "summary", "claim"):
             schema = json.loads((agent.ROOT / (name + ".json")).read_text())
             value = sample(schema)
             if "ratings" in value:

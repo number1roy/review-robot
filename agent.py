@@ -4,6 +4,7 @@ import review_memory
 import efficiency
 import quality_gate
 import recheck
+import claim_evidence
 from options import options
 from verification.engine import Engine
 usage = ContextVar("usage",default=None)
@@ -42,6 +43,8 @@ def invoke(prompt, path, schema):
     stage='review' if schema=='schema.json' else Path(schema).stem
     if stats is not None:
         stage=stats.pop('_stage',stage)
+    if schema=='claim.json':
+        stage='verify'
     context=router.current.get()
     name,item='local',router.LOCAL
     if context:
@@ -215,6 +218,7 @@ def review(data, path='auto'):
     selected,topics,uncertain=route(data,path)
     rules=skill('imreview-v2',['snapshot-and-safety','direct-protocol','semantic-coverage',
             'claim-evidence','finding-verification','pr-feedback','review-score'])
+    rules=claim_evidence.policy(rules)
     common_rules=rules
     if selected:
         rules += '\n以下专项仅用于选中算子片段，不能扩大到其他改动。\n'+skill('ascend-op-review',['contracts', *topics])
@@ -317,6 +321,9 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     risks=planning.carry_risks(answer,stages)
     pending,proposals=planning.gap_review(packet,answer)
     quality_gate.apply(answer,data,history,engine,invoke,path,packet,selected,risks,proposals)
+    if not incremental:
+        claim_evidence.check(answer,packet,invoke,path,stats)
+        remaining(1)
     if pending:
         answer.update(partial=True,gap='分段证据尚未核实：'+'；'.join(pending)[:220])
     if modules:

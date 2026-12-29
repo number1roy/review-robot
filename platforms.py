@@ -1,3 +1,4 @@
+import claim_evidence
 import json
 import copy
 import hashlib
@@ -151,7 +152,7 @@ class Repo:
             'base_ref': (pr.get('base') or {}).get('ref'),
             'head_ref': (pr.get('head') or {}).get('ref'),
             'description_hash':hashlib.sha256((pr.get('body') or '').encode()).hexdigest(),
-            'title': (pr.get('title') or '')[:500], 'body': (pr.get('body') or '')[:6000],
+            'title': (pr.get('title') or '')[:500], **claim_evidence.describe(pr.get('body') or ''),
             'mergeable': pr.get('mergeable'), 'ci': pr.get('ci_status')
         }
         if pr['state'] != 'open':
