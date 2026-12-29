@@ -13,3 +13,5 @@ v5-stage/
 .venv/
 .DS_Store
 .env.*
+*.sqlite.shadow/
+.shadow/

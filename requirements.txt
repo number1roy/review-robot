@@ -8,7 +8,8 @@ tomli==2.2.1
 #
 # System prerequisites (not installed by pip)
 # - Git >= 2.25 with HTTPS, restore and partial clone support
-# - Authenticated Codex CLI with exec, resume, --ignore-user-config, --ephemeral,
+# - DeepSeek-only routes can use the standard library without a Codex login.
+# - For Codex routes, authenticated Codex CLI with exec, resume, --ignore-user-config, --ephemeral,
 #   --json, --output-schema and --sandbox read-only. Tested on 0.179.0-alpha.5.1.
 # - HTTPS to GitHub (pinned rules), Codex and your selected hosting API
 # - GITHUB_TOKEN and/or GITCODE_TOKEN, or macOS Keychain (see README.md)

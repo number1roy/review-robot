@@ -25,7 +25,10 @@ def instant(value):
 def migrate(db):
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("PRAGMA user_version").fetchone()[0] > 6:
+        version=db.execute("PRAGMA user_version").fetchone()[0]
+        if version==7:
+            return
+        if version > 7:
             raise RuntimeError("newer database schema")
         if "task_id" not in {x[1] for x in db.execute("pragma table_info(tasks)")}:
             # Preserve old marker IDs, row order, and every stored receipt.

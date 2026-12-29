@@ -106,19 +106,25 @@ def main():
         raise ValueError('请检查分身名称和仓库列表')
     Settings(**cfg.get('scheduler', {}))
     options(cfg)
-    cli = executable(cfg.get('codex', 'auto'))
-    env = {k:v for k,v in os.environ.items() if k not in ('GITHUB_TOKEN','GITCODE_TOKEN')}
-    help_text = subprocess.check_output([cli, 'exec', '--help'], text=True, env=env)
-    for flag in ('--ignore-user-config','--ephemeral','--output-schema'):
-        if flag not in help_text:
-            raise RuntimeError('当前 Codex 不支持 ' + flag)
-    if subprocess.call([cli, 'login', 'status'], env=env):
-        raise RuntimeError('请先执行 codex login')
+    from providers.router import Router
+    plan=Router(cfg)
+    plan.check_publish(args.publish)
+    plan.check(cfg['repositories'])
+    if plan.cli:
+        cli = executable(plan.cli)
+        env = {k:v for k,v in os.environ.items() if k not in ('GITHUB_TOKEN','GITCODE_TOKEN') and not k.startswith('DEEPSEEK_')}
+        help_text = subprocess.check_output([cli, 'exec', '--help'], text=True, env=env)
+        for flag in ('--ignore-user-config','--ephemeral','--output-schema'):
+            if flag not in help_text:
+                raise RuntimeError('当前 Codex 不支持 ' + flag)
+        if subprocess.call([cli, 'login', 'status'], env=env):
+            raise RuntimeError('请先执行 codex login')
     rules.install()
     for entry in cfg['repositories']:
         connect(entry, first)
     if first:
-        cfg['codex'] = str(Path(cli).absolute())
+        if plan.cli:
+            cfg['codex'] = str(Path(cli).absolute())
         with path.open('x') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
             f.write('\n')

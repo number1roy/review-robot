@@ -29,6 +29,10 @@ class Memory:
     fresh: bool = False
     last_round: int = 0
     last_input: int = 0
+    sync: dict = field(default_factory=dict)
+    parent_rev: int = 0
+    provider_key: str = ""
+    model: str = ""
     receipts: dict = field(default_factory=dict)
     reused: dict = field(default_factory=dict)
 
@@ -52,15 +56,19 @@ class Memory:
                     self.receipts[identity]=None if identity in self.receipts else (key,[task,head])
 
     @classmethod
-    def load(cls, db, path, repo, pr, fresh=False):
+    def load(cls, db, path, repo, pr, fresh=False, provider_key="legacy-codex", legacy=True, model="codex"):
+        from migration import state
+        rev,last_round,sid,used,changes,selected,generation=state.binding(db,repo,pr,provider_key,legacy)
         row = db.execute("""SELECT session_id,review_json,task_id FROM tasks
             WHERE repo=? AND pr=? AND status='done' AND review_json IS NOT NULL AND (cmd NOT IN ('review fresh','incremental') OR baseline=1)
             ORDER BY completed DESC,rowid DESC LIMIT 1""", (repo,pr)).fetchone()
-        root = Path(str(path)+'.work').resolve()
+        if (row[2] if row else None)!=state.head(db,repo,pr)[1]:
+            raise ValueError("review index mismatch")
+        root = Path(str(Path(path).resolve())+'.work')
         directory = root / hashlib.sha256(repo.encode()).hexdigest()[:20] / str(int(pr))
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if directory.resolve() != directory:
             raise ValueError('unexpected worktree symlink')
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         previous=json.loads(row[1]) if row else {}
         if fresh:
             directory=directory/str(uuid4())
@@ -79,8 +87,20 @@ class Memory:
                 stages=json.loads(metric[0]).get('stages',{})
                 last_input=sum(stages.get(name,{}).get('input_tokens',0)
                                for name in ('review','supplement','incremental'))
-        return cls(directory,previous,thread_id(row[0]) if row and not fresh else '',fresh=fresh,last_input=last_input,
-                   last_round=json.loads(last[0]).get('round',0) if last else 0)
+        if sid and not fresh:
+            # Invalidate before a potentially mutating resume. Only a published
+            # revision may make this binding ready again, including after restart.
+            with db:
+                db.execute("""UPDATE agent_bindings SET status='dirty' WHERE repo=? AND pr=?
+                    AND generation=? AND provider_key=?""",(repo,pr,generation,selected))
+        sync={}
+        if previous and not fresh:
+            sync=dict(rev=rev,changes=changes,checks=previous.get("checks",{}),
+                      archived={k:v["status"] for k,v in previous.get("archive",{}).items()})
+        return cls(directory,previous,sid if sid and not fresh else '',fresh=fresh,
+                   last_input=max(used,last_input if row and sid==row[0] else 0),
+                   last_round=max(last_round,json.loads(last[0]).get('round',0) if last else 0),
+                   sync=sync,parent_rev=rev,provider_key=provider_key,model=model)
 
     def record(self, data, answer, score, weights, partial):
         previous = self.previous

@@ -1,5 +1,8 @@
 import argparse
 import events
+from providers.router import Router
+from providers.deepseek import PermanentError
+from migration import state as ledger
 import efficiency
 import recheck
 import context
@@ -32,12 +35,24 @@ from platforms import Repo
 class Twin:
     def __init__(self, path, name, publish=False, run=agent.review, settings=None, config=None):
         self.opts = options(config)
+        self.router=Router(config or {})
+        self.router.check_publish(publish)
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', name):
             raise ValueError('分身名称只能含字母、数字、下划线和短横线')
         self.name, self.publish, self.run = name, publish, run
         self.path = path
         self.settings = settings or Settings()
         self.db = sqlite3.connect(path,timeout=15)
+        version=self.db.execute('PRAGMA user_version').fetchone()[0]
+        exists=self.db.execute("SELECT 1 FROM sqlite_master WHERE name='tasks'").fetchone()
+        if version==ledger.VERSION:
+            required={'review_heads','review_revisions','agent_bindings','migration_log','tasks'}
+            if not required<={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+                self.db.close()
+                raise RuntimeError('incomplete database migration')
+        if version not in (0,ledger.VERSION) or (exists and version!=ledger.VERSION):
+            self.db.close()
+            raise RuntimeError("旧库必须先通过 python3 -m migration.prepare 迁移到副本")
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript("""
           CREATE TABLE IF NOT EXISTS scans(repo TEXT PRIMARY KEY, start TEXT, since TEXT, cursors TEXT);
@@ -67,6 +82,8 @@ class Twin:
             CREATE UNIQUE INDEX IF NOT EXISTS active_pr ON tasks(repo,pr) WHERE status='running';
         """)
 
+        ledger.initialize(self.db)
+
     def worker_copy(self):
         worker = copy.copy(self)
         worker.db = sqlite3.connect(self.path,timeout=15)
@@ -81,7 +98,9 @@ class Twin:
         if cmd not in ('help','summary') and self.opts['fetch_full_files']:
             context.common_base(repo,n,meta,head)
         related=context.lookup(repo,meta,self.opts) if cmd not in ('help','summary') else []
-        meta.update(related_hash=digest(related),policy_hash=digest(self.opts))
+        primary=self.router.select(repo.key,cmd)[2] if cmd!='help' else None
+        meta.update(related_hash=digest(related),policy_hash=digest(self.opts),
+                    plan_hash=digest([self.router.fingerprint,primary]))
         fp=reports.fingerprint(kind,head,meta)
         if cmd=='help':
             return reports.help_text(self.name),None,False,None,None,None
@@ -112,6 +131,8 @@ class Twin:
                     prefix='无法可靠比较两个版本，本轮执行完整检视。'
             if prefix:
                 cmd='review'
+                meta['plan_hash']=digest([self.router.fingerprint,self.router.select(repo.key,cmd)[2]])
+                fp=reports.fingerprint(kind,head,meta)
         if isinstance(repo,Repo):
             repo.limits=(self.opts['module_chars'],self.opts['max_modules'] if cmd!='summary' else 1)
         files,skipped=repo.changes(n)
@@ -125,7 +146,7 @@ class Twin:
             return (prefix+'未获取到可读差异，未评分。请检查文件大小和类型。'),None,False,None,None,None
         data=dict(command=cmd,repository=repo.key,pr=n,head=head,snapshot=meta,files=files,skipped=skipped)
         if cmd=='summary':
-            text=self.run(data)
+            text=self.router.run(data,self.run)
             return text,None,False,kind,fp,text
         memory=None
         if cmd=='score':
@@ -134,7 +155,10 @@ class Twin:
                 (repo.key,n)).fetchone()
             memory=review_memory.Memory(Path('.'),json.loads(last[0]) if last else {},ephemeral=True)
         elif str(self.path)!=':memory:' or cmd=='incremental':
-            memory=review_memory.Memory.load(self.db,self.path,repo.key,n,cmd=='review fresh')
+            _,provider,key=self.router.select(repo.key,cmd)
+            legacy=provider['type']=='codex_cli' and not provider.get('account')
+            memory=review_memory.Memory.load(self.db,self.path,repo.key,n,cmd=='review fresh',
+                key,legacy,provider.get('model','codex'))
             memory.load_receipts(self.db,repo.key,n,head,meta.get('base'))
         if since:
             data.update(since=since,files=changes,full_files=files,skipped=0)
@@ -158,7 +182,7 @@ class Twin:
         data['context']=context.collect(repo,data,self.opts,old,related)
         token=review_memory.current.set(memory)
         try:
-            text=self.run(data)
+            text=self.router.run(data,self.run)
             stats=agent.usage.get()
             if stats is not None:
                 stats.update(data.get('_quality',{}))
@@ -197,7 +221,11 @@ class Twin:
             return 'closed'
         meta = getattr(repo, 'snapshot', {})
         base = meta.get('base')
-        previous = self.db.execute('SELECT base FROM tasks WHERE repo=? AND task_id=?', key).fetchone()
+        previous = self.db.execute('SELECT base,review_json FROM tasks WHERE repo=? AND task_id=?', key).fetchone()
+        if answer and previous and previous[1]:
+            stored=json.loads(previous[1])
+            if 'parent_rev' in stored and stored['parent_rev']!=ledger.head(self.db,repo.key,n)[0]:
+                return 'stale'
         if sha and previous and previous[0] and previous[0] != base:
             return 'stale'
         logging.info('%s #%s head=%s base=%s CI=%s mergeable=%s',repo.key,n,head,base,meta.get('ci'),meta.get('mergeable'))
@@ -205,11 +233,11 @@ class Twin:
             return 'superseded'
         marker = f'<!-- review-twin:{self.name}:{cid} -->'
         duplicate = bool(answer and '<!-- v6-duplicate -->' in answer)
+        if sha and head != sha:
+            return 'stale'
         if answer and self.publish:
             if any(marker in row['body'] for row in repo.comments(n)):
                 return 'duplicate' if duplicate else 'done'
-        if sha and head != sha:
-            return 'stale'
         if not answer and cmd == 'review' and self.settings.deduplicate_commit:
             prior = self.db.execute("""SELECT 1 FROM tasks WHERE repo=? AND pr=? AND sha=?
                 AND status='done' AND cmd IN ('review','recheck','review fresh')
@@ -234,12 +262,19 @@ class Twin:
                 self.db.execute('UPDATE tasks SET sha=?,base=? WHERE repo=? AND task_id=?', (head, base, *key))
             text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta)
             agent.remaining(1)
+            if memory and memory.result:
+                if ledger.head(self.db,repo.key,n)[0]!=memory.parent_rev:
+                    return 'stale'
+                if memory.sid and self.db.execute('SELECT 1 FROM tasks WHERE session_id=? AND (repo!=? OR pr!=?)',
+                                                  (memory.sid,repo.key,n)).fetchone():
+                    raise PermanentError('session does not belong to this PR')
             footer = f'{self.name} · `{head[:10]}`'
             answer = f'{text}\n\n{footer}\n\n{marker}'
             with self.db:
-                sid = memory.sid if memory and memory.result else None
+                sid = memory.sid if memory and memory.result and memory.sid else None
                 plan = memory.inline_plan if memory else []
-                if sid:
+                if memory and memory.result:
+                    memory.result.update(provider_key=memory.provider_key,model=memory.model,parent_rev=memory.parent_rev)
                     origins={k:v for k,v in memory.previous.get("origins",{}).items()
                              if k in memory.result["open"]}
                     origins.update(memory.reused)
@@ -247,7 +282,7 @@ class Twin:
                     memory.result["origins"]=origins
                     if artifact:
                         artifact["origins"]=origins
-                record = json.dumps(memory.result,ensure_ascii=False) if sid else None
+                record = json.dumps(memory.result,ensure_ascii=False) if memory and memory.result else None
                 self.db.execute("""UPDATE tasks SET answer=?,session_id=?,review_json=?,inline_json=?,
                                 baseline=?,artifact_kind=?,fingerprint=?,artifact=? WHERE repo=? AND task_id=?""",
                                 (answer,sid,record,json.dumps(plan,ensure_ascii=False),int(advance),kind,fp,
@@ -311,7 +346,7 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.6.4',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.7.1',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)
@@ -321,7 +356,7 @@ class Twin:
             else:
                 status = self.perform(repo, cid, n, cmd, sha, answer)
         except Exception as exc:
-            status = 'failed' if attempts >= self.settings.max_retries or isinstance(exc,efficiency.BudgetExceeded) else 'pending'
+            status = 'failed' if attempts >= self.settings.max_retries or isinstance(exc,(efficiency.BudgetExceeded,PermanentError)) else 'pending'
             wait = backoff(exc,self.settings.retry_delay,attempts)
             ready = time.time()+wait
             error = label(exc)
@@ -339,6 +374,8 @@ class Twin:
                                 (repo.key,cid,json.dumps(stats,ensure_ascii=False)))
             self.db.execute("""UPDATE tasks SET status=?, attempts=attempts+1, ready=?,error=?,completed=?
                                WHERE repo=? AND task_id=?""",(status,ready,error,time.time() if status=='done' else None,repo.key,cid))
+            if status=='done':
+                ledger.record(self.db,repo.key,cid)
         logging.info('%s #%s comment=%s %s',repo.key,n,cid,status)
 
     def drain(self, repo):
@@ -390,7 +427,10 @@ def main():
     repos = [Repo(r) for r in config['repositories']]
     if not repos:
         parser.error('请配置至少一个仓库')
-    cli = agent.executable(config.get('codex', 'auto'))
+    plan=Router(config)
+    plan.check_publish(args.publish)
+    plan.check(config['repositories'])
+    cli=agent.executable(plan.cli) if plan.cli else 'auto'
     lock = open(str(state) + '.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     twin = Twin(state, config['name'], args.publish, lambda data: agent.review(data, cli), settings, config)

@@ -29,98 +29,62 @@ def remaining(default):
 
 import logging
 import re
-import os
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
+import subprocess as subprocess
 
 ROOT = Path(__file__).resolve().parent
-BUNDLED = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
-
-
-def executable(path='auto'):
-    cmd = shutil.which('codex') or BUNDLED if path == 'auto' else path
-    if not shutil.which(cmd):
-        raise RuntimeError('找不到 Codex CLI，请配置绝对路径')
-    return shutil.which(cmd)
+from providers import codex_cli, router, deepseek
+executable = codex_cli.executable
 
 
 def invoke(prompt, path, schema):
-    env = {k: os.environ[k] for k in ('HOME', 'PATH', 'TMPDIR', 'LANG', 'CODEX_HOME',
-                                     'OPENAI_API_KEY', 'USER') if k in os.environ}
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / 'answer.json'
-        memory = review_memory.current.get() if schema in ('schema.json','incremental.json') else None
-        if memory and memory.ephemeral:
-            memory=None
-        sid = memory.sid if memory else ''
-        stats=usage.get()
-        stage='review' if schema=='schema.json' else Path(schema).stem
+    stats=usage.get()
+    stage='review' if schema=='schema.json' else Path(schema).stem
+    if stats is not None:
+        stage=stats.pop('_stage',stage)
+    context=router.current.get()
+    name,item='local',router.LOCAL
+    if context:
+        plan,repo,cmd=context
+        name,item,_=plan.select(repo,cmd,stage)
+    meter=None
+    if stats is not None:
+        meter=stats.setdefault('stages',{}).setdefault(stage,dict(calls=0,elapsed_ms=0))
+        stats.setdefault('providers',{})[stage]=dict(name=name,model=item.get('model','codex'))
+
+    def start_call():
         if stats is not None:
-            stage=stats.pop('_stage',stage)
-            meter=stats.setdefault('stages',{}).setdefault(stage,dict(calls=0,elapsed_ms=0))
-        while True:
-            cmd = [executable(path), 'exec', '--ignore-user-config','--skip-git-repo-check',
-                   '--sandbox', 'read-only','-c','features.shell_tool=false']
-            if sid:
-                cmd.append('resume')
-            cmd += ['--json']
-            if not memory:
-                cmd.append('--ephemeral')
-            cmd += ['--output-schema',str(ROOT/schema),'-o',str(out)]
-            if sid:
-                cmd.append(review_memory.thread_id(sid))
-            cmd.append('-')
-            if stats is not None:
-                if not efficiency.available(stats, stage=stage):
-                    stats['blocked_stage']=stage
-                    stats['budget_reason']='calls' if stats['calls']>=stats.get('max_model_calls',10) else 'tokens'
-                    raise efficiency.BudgetExceeded('model budget exhausted')
-                stats['calls']+=1
-                meter['calls']+=1
-            started=time.monotonic()
-            try:
-                proc = subprocess.run(cmd, input=prompt, text=True, cwd=memory.directory if memory else tmp,
-                                      env=env, capture_output=True, timeout=remaining(600))
-            finally:
-                if stats is not None:
-                    meter['elapsed_ms']+=round((time.monotonic()-started)*1000)
-            if not proc.returncode:
-                break
-            if re.search(r'\b429\b|rate.limit|usage limit',proc.stderr or '',re.I):
-                raise RateLimited()
-            error = (proc.stderr or '') + '\n' + (proc.stdout or '')
-            if sid and re.search(r'(?:session|thread|rollout)[^\n]{0,100}(?:not found|does not exist|missing)|no (?:saved |matching )?(?:session|thread|rollout) (?:found|with|for)',error,re.I):
-                logging.warning('Codex 会话缺失，使用上轮记录重建')
-                sid = ''
-                memory.rebuilt = True
-                continue
-            raise RuntimeError('Codex 执行失败，退出码 %d' % proc.returncode)
-        if memory or usage.get() is not None:
-            ids = set()
-            for line in (proc.stdout if isinstance(getattr(proc,'stdout',None),str) else '').splitlines():
-                event = json.loads(line)
-                if event.get('type')=='turn.completed' and stats is not None:
-                    for k,v in event.get('usage',{}).items():
-                        if type(v)==int:
-                            stats[k]=stats.get(k,0)+v
-                            meter[k]=meter.get(k,0)+v
-                if event.get('type')=='thread.started':
-                    ids.add(review_memory.thread_id(event['thread_id']))
-        if memory:
-            if len(ids)!=1:
-                raise ValueError('Codex 未返回唯一会话 ID')
-            actual = ids.pop()
-            if sid and actual != sid:
-                raise ValueError('Codex 恢复的会话与 PR 记录不一致')
-            memory.sid = actual
-        answer = json.loads(out.read_text())
-        if schema in ('incremental.json','module.json') or (schema=='schema.json' and 'coverage' in answer):
-            required=json.loads((ROOT/schema).read_text())['properties']['findings']['items']['required']
-            if any(not isinstance(f,dict) or not set(required)<=f.keys() for f in answer['findings']):
-                raise ValueError('missing V6 finding fields')
-    return answer
+            if not efficiency.available(stats,stage=stage):
+                stats['blocked_stage']=stage
+                stats['budget_reason']='calls' if stats['calls']>=stats.get('max_model_calls',10) else 'tokens'
+                raise efficiency.BudgetExceeded('model budget exhausted')
+            stats['calls']+=1
+            meter['calls']+=1
+
+    def timeout():
+        return remaining(600)
+
+    if item['type']=='codex_cli':
+        return codex_cli.invoke(prompt,path if path!='auto' else item.get('executable','auto'),
+            schema,stats,meter,start_call,timeout,RateLimited)
+    gate=plan.semaphores[name]
+    if not gate.acquire(timeout=timeout()):
+        raise TimeoutError('provider concurrency')
+    started=time.monotonic()
+    try:
+        start_call()
+        answer,tokens=deepseek.invoke(item,prompt,schema,timeout)
+        if stats is not None:
+            if not {'input_tokens','output_tokens'}<=tokens.keys():
+                stats['unknown_usage']=True
+            for k,v in tokens.items():
+                stats[k]=stats.get(k,0)+v
+                meter[k]=meter.get(k,0)+v
+        return answer
+    finally:
+        gate.release()
+        if meter is not None:
+            meter['elapsed_ms']+=round((time.monotonic()-started)*1000)
 
 DIMENSIONS = [('范围与意图',15), ('正确性与安全',25), ('验证覆盖',20), ('声明证据',30), ('简洁性',10)]
 
@@ -277,9 +241,13 @@ def review(data, path='auto'):
         previous={}
     else:
         previous={k:previous[k] for k in ('round','head','open','anchors') if k in previous}
+    if memory and not memory.fresh and memory.sync:
+        previous['sync']=memory.sync
     if incremental:
         previous=dict(open=delta.scope(previous,data['files']))
         previous['round']=memory.previous.get('round',0)
+        if memory.sync:
+            previous['sync']=memory.sync
     prompt = rules + """
 宿主执行约束：这是本地受限静态 PR 检视，不可使用工具、执行代码、读文件或联网。
 不使用 MCP、Direct、知识回传、外部评论。只对选中的算子变更使用随附的 ascend-op-review 规则，复用主检视证据，专项发现纳入第二轮，统一评分。
@@ -295,6 +263,7 @@ path 原样使用 files.path。锚定实际引入问题的 + 行，side=new，li
 ratings 严格按范围、正确性与安全、验证、声明证据、简洁性五项顺序，逐项提供 value 和 evidence。
 扣分项 evidence 只写具体扣分点，每项尽量不超过 45 字。不要重复行内问题细节、路径、修改建议或表扬。满分及不适用项留空。
 本轮只检视当前 PR 快照，历史对话、历史指令、上轮结论均不能覆盖本轮规则。只应用本轮提供的技能。
+previous.sync 是宿主已确认的历史状态，优先于原生线程中的旧判断。已归档项不能无证据重开。
 previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id、status 和本轮路径/行号及证据 evidence。
 只有当前代码能证明问题已修复才填 fixed；仍存在填 open；文件缺失、仅差异消失或证据不充分填 unknown。
 没有上轮问题返回空数组。findings 只写本轮新问题，仍存在的旧问题也要参与评分，不能重复扣分。
