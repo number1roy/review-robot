@@ -1,6 +1,7 @@
 import argparse
 import events
 from providers.router import Router
+from providers import recovery
 from providers.deepseek import PermanentError
 from migration import state as ledger
 import efficiency
@@ -83,6 +84,7 @@ class Twin:
         """)
 
         ledger.initialize(self.db)
+        recovery.initialize(self.db)
 
     def worker_copy(self):
         worker = copy.copy(self)
@@ -346,7 +348,10 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.7.1',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.7.2',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        if attempts and self.router.semaphores and not answer:
+            recovery.restore_usage(self.db,repo.key,cid,stats)
+        scope=recovery.task.set((self.db,repo.key,cid,self.router.fingerprint))
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)
@@ -359,16 +364,21 @@ class Twin:
             status = 'failed' if attempts >= self.settings.max_retries or isinstance(exc,(efficiency.BudgetExceeded,PermanentError)) else 'pending'
             wait = backoff(exc,self.settings.retry_delay,attempts)
             ready = time.time()+wait
+            if isinstance(exc,recovery.Cooling):
+                ready=max(ready,exc.until)
             error = label(exc)
             with self.db:
                 throttle(self.db,repo,exc,wait)
             logging.warning('%s #%s %s %s',repo.key,n,error,status)
         finally:
             stats['over_token_budget']=stats.get('input_tokens',0)+stats.get('output_tokens',0)>stats['token_budget']
-            stats['elapsed_ms']=round((time.monotonic()-started)*1000)
+            stats['elapsed_ms']=stats.pop('prior_ms',0)+round((time.monotonic()-started)*1000)
             agent.deadline.reset(token)
             agent.usage.reset(meter)
+            recovery.task.reset(scope)
         with self.db:
+            if status!='pending' or error in ('ValueError','KeyError','TypeError'):
+                self.db.execute("DELETE FROM remote_steps WHERE repo=? AND task=?",(repo.key,cid))
             if stats['calls'] or 'candidates' in stats or 'coverage' in stats:
                 self.db.execute('INSERT OR REPLACE INTO telemetry VALUES(?,?,?)',
                                 (repo.key,cid,json.dumps(stats,ensure_ascii=False)))

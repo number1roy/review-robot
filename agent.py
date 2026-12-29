@@ -33,7 +33,7 @@ from pathlib import Path
 import subprocess as subprocess
 
 ROOT = Path(__file__).resolve().parent
-from providers import codex_cli, router, deepseek
+from providers import codex_cli, router, recovery
 executable = codex_cli.executable
 
 
@@ -65,22 +65,22 @@ def invoke(prompt, path, schema):
         return remaining(600)
 
     if item['type']=='codex_cli':
-        return codex_cli.invoke(prompt,path if path!='auto' else item.get('executable','auto'),
-            schema,stats,meter,start_call,timeout,RateLimited)
+        mixed=recovery.task.get() if context and plan.semaphores else None
+        if mixed:
+            recovery.check_cooldown(mixed[0],'codex')
+        try:
+            return codex_cli.invoke(prompt,path if path!='auto' else item.get('executable','auto'),
+                schema,stats,meter,start_call,timeout,RateLimited)
+        except RateLimited:
+            if mixed:
+                raise recovery.Cooling(recovery.pause(mixed[0],'codex',60)) from None
+            raise
     gate=plan.semaphores[name]
     if not gate.acquire(timeout=timeout()):
         raise TimeoutError('provider concurrency')
     started=time.monotonic()
     try:
-        start_call()
-        answer,tokens=deepseek.invoke(item,prompt,schema,timeout)
-        if stats is not None:
-            if not {'input_tokens','output_tokens'}<=tokens.keys():
-                stats['unknown_usage']=True
-            for k,v in tokens.items():
-                stats[k]=stats.get(k,0)+v
-                meter[k]=meter.get(k,0)+v
-        return answer
+        return recovery.invoke(item,prompt,schema,timeout,start_call,stats,meter,stage)
     finally:
         gate.release()
         if meter is not None:

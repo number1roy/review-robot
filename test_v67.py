@@ -431,6 +431,13 @@ class Migration(TestCase):
         self.addCleanup(db.close)
         self.assertIsNone(state.binding(db, "r", 1, "new", True)[2])
 
+    def test_rehearsal(self):
+        from migration.rehearse import rehearse
+
+        before = tools.manifest(self.db)
+        self.assertTrue(rehearse(self.src)["rollback_verified"])
+        self.assertEqual(before, tools.manifest(self.db))
+
     def test_frozen_roundtrip(self):
         self.db.execute("PRAGMA journal_mode=WAL")
         self.add("review", 4, self.sid, 1)
