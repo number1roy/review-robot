@@ -1,0 +1,17 @@
+{
+  "agent": {
+    "default": "cli",
+    "providers": {
+      "cli": {"type": "codex_cli"},
+      "flash": {
+        "type": "deepseek_responses", "model": "deepseek-flash",
+        "credential_ref": "DEEPSEEK_API_KEY", "allowed_repositories": ["gitcode:example/synthetic"]
+      },
+      "pro": {
+        "type": "deepseek_responses", "model": "deepseek-v4-pro",
+        "credential_ref": "DEEPSEEK_API_KEY", "allowed_repositories": ["gitcode:example/synthetic"]
+      }
+    }
+  },
+  "prices": {}
+}

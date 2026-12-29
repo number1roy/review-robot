@@ -6,6 +6,7 @@ from providers.deepseek import PermanentError
 from migration import state as ledger
 import efficiency
 import recheck
+import snapshots
 import context
 from verification.evidence import digest
 from events import command as command
@@ -36,6 +37,7 @@ from platforms import Repo
 class Twin:
     def __init__(self, path, name, publish=False, run=agent.review, settings=None, config=None):
         self.opts = options(config)
+        self.capture = snapshots.Capture(path,config or {})
         self.router=Router(config or {})
         self.router.check_publish(publish)
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', name):
@@ -182,6 +184,11 @@ class Twin:
             data['_cache']=vars(repo).get('evidence_cache')
             data['_fingerprint']=fp
         data['context']=context.collect(repo,data,self.opts,old,related)
+        if self.capture.selected(data):
+            try:
+                snapshots.save(self.capture.directory,snapshots.freeze(data,memory))
+            except Exception as exc:
+                logging.warning("shadow capture failed: %s",type(exc).__name__)
         token=review_memory.current.set(memory)
         try:
             text=self.router.run(data,self.run)
@@ -348,7 +355,7 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.7.2',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.8.0-dev',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         if attempts and self.router.semaphores and not answer:
             recovery.restore_usage(self.db,repo.key,cid,stats)
         scope=recovery.task.set((self.db,repo.key,cid,self.router.fingerprint))
