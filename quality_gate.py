@@ -8,6 +8,7 @@ import re
 import inline
 import planning
 import efficiency
+import recheck
 from verification.evidence import digest
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +45,10 @@ def verify(items, packet, records, invoke, path):
     if not items:
         return {}
     rule = (ROOT / "skills/review-verification/SKILL.md").read_text()
+    if packet.get("recheck_scope"):
+        rule += recheck.VERIFY
+    else:
+        rule += "\nconsequence 填 unknown，cause_line 填 0，reachability、cause_path、cause_code 留空。"
     prompt = (
         rule
         + "\n"
@@ -192,6 +197,8 @@ def apply(
         return
     counts = Counter(c["id"] for c in checks)
     history = {c["id"]: c for c in checks if c["id"] in old and counts[c["id"]] == 1}
+    scope = data.get("recheck_scope")
+    origins = {}
     candidates = {}
     decisions = {}
     challenge = dict(proposals or {})
@@ -262,7 +269,6 @@ def apply(
             continue
         if root in roots and roots[root] in protected.values():
             challenge[key] = f
-        roots.setdefault(root, key)
         match = previous_roots.get(root)
         if not match:
             legacy = previous_roots.get(digest(base))
@@ -271,6 +277,18 @@ def apply(
                 match = legacy
         if not match:
             match = historical_match(f, sig, previous, old, data["files"])
+        if scope and match not in old:
+            source = recheck.origin(scope, f, index)
+            origins[key] = source
+            if (scope["mode"] == "same" and match in previous.get("archive", {})
+                    and f["severity"] in ("P2", "P3") and i not in protected):
+                decisions[key] = "already_closed"
+                continue
+            if f["severity"] == "P3" and not scope["changed_lines"] and i not in protected:
+                decisions[key] = "advisory"
+                continue
+            challenge[key] = f
+        roots.setdefault(root, key)
         result = None
         if f["verification"] != "none":
             try:
@@ -387,6 +405,21 @@ def apply(
             f["verification"] != "none" and relation != "unrelated",
         )
         missing = required and (local != "confirmed" or (v and relation != "direct"))
+        if (key in origins and f["severity"] in ("P2", "P3") and not missing
+                and not (v and conflict(v)) and key not in protected.values()):
+            decision = recheck.disposition(scope, f, origins[key], v, index)
+            if decision in ("advisory", "deferred") and not (v and v["status"] == "false_positive"):
+                decisions[key] = decision
+                if decision == "deferred" and f["severity"] == "P2":
+                    pending.append("新增候选未获独立确认，" + (failure if not v else "证据不足"))
+                continue
+            if decision in ("material","indirect"):
+                # Distinguish an independently confirmed exception from a new regression.
+                label = "重要漏报" if decision == "material" else "关联回归"
+                if scope["mode"] == "unknown":
+                    label = "重要问题，归因待确认"
+                f = dict(f, title=label + " · " + f["title"])
+            origins[key] = decision
         if missing or (
             key in challenge
             and (
@@ -408,6 +441,8 @@ def apply(
             elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
                 pending.append(f["path"] + " 相关高风险判断缺少一致证据")
             continue
+        if key in origins and f["severity"] in ("P0","P1"):
+            origins[key]="risk"
         if root in accepted_roots and opts["merge_duplicate_findings"]:
             decisions[key] = "merged:" + accepted_roots[root]
             continue
@@ -441,7 +476,8 @@ def apply(
             refs[key] = match
             continue
         idx = len(kept) + 1
-        if match in archived and archived[match]["status"] == "fixed":
+        if (match in archived and archived[match]["status"] == "fixed"
+                and (not scope or scope["mode"] != "same")):
             regressions[str(idx)] = match
         kept.append(f)
         # Grade in the original candidate namespace. Compact IDs are for rendering only.
@@ -508,6 +544,8 @@ def apply(
         regressions=regressions,
     )
     data["_quality"] = dict(
+        attribution=origins if opts["record_suppressed_findings"] else {},
+        comparison=scope["mode"] if scope else None,
         gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},
         decisions=decisions if opts["record_suppressed_findings"] else {},
         counts=dict(Counter(s.split(":")[0] for s in decisions.values())),

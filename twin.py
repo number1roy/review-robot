@@ -1,6 +1,7 @@
 import argparse
 import events
 import efficiency
+import recheck
 import context
 from verification.evidence import digest
 from events import command as command
@@ -141,7 +142,12 @@ class Twin:
             memory.opts=self.opts
         old=memory.previous if memory and not memory.fresh else {}
         contract=reports.fingerprint(kind,'',meta)
-        if cmd=='recheck' and self.opts['focused_recheck'] and not skipped and meta.get('base'):
+        if cmd=='recheck' and old:
+            data['recheck_scope']=recheck.scope(old,head,meta.get('base'),files,skipped)
+            if data['recheck_scope']['mode']=='unknown':
+                prefix='上轮差异无法可靠比较，已扩大复检范围。'
+        # Keep all PR paths visible on a new revision for cross-file effects.
+        if self.opts['focused_recheck'] and data.get('recheck_scope',{}).get('mode')=='same':
             focus=efficiency.focus(old,files,contract)
             if focus:
                 data.update(files=focus,focused=True)
@@ -159,8 +165,13 @@ class Twin:
         finally:
             review_memory.current.reset(token)
         audit=memory.audit if memory and not data.get('focused') else None
-        if memory and memory.result and not since and not skipped and not memory.result.get('partial'):
-            memory.result.update(diff_hashes=efficiency.hashes(files),contract=contract)
+        if memory and memory.result and not since and not skipped and cmd!='score':
+            memory.result['line_snapshot']=recheck.snapshot(files)
+            memory.result['file_snapshot']=efficiency.hashes(files)
+            if not memory.result.get('partial') or data.get('focused'):
+                memory.result.update(diff_hashes=memory.result['file_snapshot'],contract=contract)
+            if data.get('recheck_scope'):
+                memory.result['comparison']=data['recheck_scope']['mode']
         if cmd=='score':
             if not audit:
                 raise ValueError('missing score record')
@@ -300,7 +311,7 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.6.3',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.6.4',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)

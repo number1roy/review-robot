@@ -14,7 +14,12 @@
           "id",
           "status",
           "evidence",
-          "local_relation"
+          "local_relation",
+          "reachability",
+          "consequence",
+          "cause_path",
+          "cause_line",
+          "cause_code"
         ],
         "properties": {
           "id": {
@@ -43,6 +48,27 @@
               "uncertain",
               "none"
             ]
+          },
+          "reachability": {
+            "type": "string"
+          },
+          "consequence": {
+            "type": "string",
+            "enum": [
+              "defect",
+              "invalid_claim",
+              "advisory",
+              "unknown"
+            ]
+          },
+          "cause_path": {
+            "type": "string"
+          },
+          "cause_line": {
+            "type": "integer"
+          },
+          "cause_code": {
+            "type": "string"
           }
         }
       }

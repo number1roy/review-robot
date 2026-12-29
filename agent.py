@@ -3,6 +3,7 @@ import json
 import review_memory
 import efficiency
 import quality_gate
+import recheck
 from options import options
 from verification.engine import Engine
 usage = ContextVar("usage",default=None)
@@ -217,6 +218,15 @@ def render(answer, partial, data=None):
         memory.inline_plan = inline.bind(memory,plan)
         memory.audit = reports.audit(DIMENSIONS,ratings,memory,points,gaps,memory.ephemeral)
         cycle=memory.result['round']
+        if data.get('recheck_scope'):
+            if data.get('focused'):
+                lines=[]
+                if data.get('_focus_gap'):
+                    lines.append('**覆盖限制** '+data['_focus_gap'])
+            lines.append('**本轮复检** '+recheck.summary(memory.result,memory.reused))
+            if (memory.previous.get('open') and not memory.result['open'] and not answer.get('partial') and not partial
+                    and not data.get('focused') and not data.get('_limited')):
+                lines.append('历史问题已处理，本轮未发现新增阻塞问题。')
         if note:
             lines.append(note)
     # Retain every finding in the session, but only unanchored findings in the PR body.
@@ -228,7 +238,8 @@ def render(answer, partial, data=None):
     verdict=answer.get('recommendation','需人工确认')
     if verdict=='建议合入' and (points is None or (memory and memory.result.get('open')) or findings):
         verdict='需人工确认'
-    lines.append(f'**{verdict}**')
+    if not (data and data.get('focused')):
+        lines.append(f'**{verdict}**')
     return '\n\n'.join(lines).replace('@','＠')
 
 
@@ -296,6 +307,8 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         prompt += '本次仅检视 since 到 head 的净变化，不评分，忽略上述评分指令。仅复核 previous.open 涉及的旧问题，其他历史问题不要重报。'
     else:
         prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status、conclusion 及具体依据 reason。resolved 还须给出当前版本 path、line 和逐字单行 code，引用提供的新增行或 head 源码。not_applicable 说明不适用原因，否则 unresolved，未引用代码填空串和 0。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
+    if data.get('recheck_scope'):
+        prompt += recheck.GUIDE
     if data.get('focused'):
         prompt += '聚焦复核旧问题及本次变化，仅判断提供的文件，不输出整个 PR 的合入结论。'
     prompt += quality_gate.rules()+'\n'
@@ -303,7 +316,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     packet={k:v for k,v in data.items() if k!='full_files' and not k.startswith('_')}
     batches=planning.groups(data.get('files',[]),opts['module_chars'],opts['max_modules'])
     modules=[]
-    if len(batches)>1 and not incremental and efficiency.available(usage.get(),len(batches)+1):
+    if len(batches)>1 and not incremental and not data.get('recheck_scope') and efficiency.available(usage.get(),len(batches)+1):
         modules=planning.summarize(packet,batches,selected,rules,path,invoke,common_rules,stats)
     if modules:
         packet['modules']=modules
@@ -341,6 +354,10 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         data['_quality']['module_gaps']=[dict(id=m['gap_id'],gap=m['gap']) for m in modules if 'gap_id' in m]
         data['_quality']['gap_checks']=answer.get('gap_checks',[])
     if data.get('focused'):
+        if answer.get('partial'):
+            data['_focus_gap']=answer.get('gap') or '部分证据不足。'
+        if uncertain:
+            data['_focus_gap']='部分算子变更的归属尚未确定。'
         answer.update(partial=True,gap='本轮仅聚焦复检。',recommendation='需人工确认')
     grade=planning.coverage(data,answer,uncertain)
     data.setdefault('_quality',{}).update(coverage=grade,modules=len(modules),focused=data.get('focused',False),

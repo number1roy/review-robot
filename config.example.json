@@ -41,7 +41,7 @@
     "allow_false_positive": true,
     "module_chars": 60000,
     "max_modules": 3,
-    "focused_recheck": false,
+    "focused_recheck": true,
     "max_model_calls": 10,
     "token_budget": 350000,
     "session_input_limit": 100000,

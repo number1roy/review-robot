@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parent
 
 def help_text(name):
     commands=[('', '完整检视、行内意见和评分'),('review','同默认检视'),('review fresh','从头完整检视，不继承历史会话'),
-              ('recheck','强制完整复检，跟踪历史问题'),('summary','总结修改内容和影响'),
+              ('recheck','复核历史问题及本轮修复影响，重大漏报须独立确认'),('summary','总结修改内容和影响'),
               ('incremental','只检视上次成功检视后的净变化，无可靠基线时完整检视'),
               ('score','查看详细得分及扣分依据，不发表行内意见'),('help','查看帮助')]
     return '| 指令 | 功能 |\n|---|---|\n'+'\n'.join(
@@ -27,7 +27,7 @@ def fingerprint(kind,head,meta):
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'recheck.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])

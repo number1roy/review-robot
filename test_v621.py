@@ -43,6 +43,13 @@ class Regression(TestCase):
         )
         self.calls = []
 
+    def push_revision(self, version, diff):
+        self.r.version = version
+        self.r.scan = lambda *args: (
+            (n, dict(row, _head=version)) for n, row in Fake.scan(self.r, *args)
+        )
+        self.r.changes = lambda n: ([dict(path="kernel.py", diff=diff)], 0)
+
     def send(
         self, cmd, fs=(), refs=(), checks=(), follow=(), partial=False, status="done"
     ):
@@ -146,11 +153,10 @@ class Regression(TestCase):
 
     def test_new_root_elsewhere(self):
         self.send("review", [F], ["N1"])
-        self.r.changes = lambda n: (
-            [dict(path="kernel.py", diff=DIFF.replace("more()", "bad()"))],
-            0,
-        )
-        self.send("recheck", [dict(G, line=4)], ["N1"], [], [check("R1-1", "open")])
+        self.push_revision("next", DIFF.replace("more()", "bad()"))
+        verified = dict(check("N1", "open"), consequence="defect",
+                        reachability="kernel.py:4 repeats the invalid call")
+        self.send("recheck", [dict(G, line=4)], ["N1"], [verified], [check("R1-1", "open")])
         self.assertEqual(self.sent, [3, 4])
         self.assertEqual(len(self.history["open"]), 2)
 
@@ -299,10 +305,14 @@ class Regression(TestCase):
     def test_real_regression(self):
         self.send("review", [F], ["N1"])
         closed = check("R1-1", "fixed")
+        self.push_revision("fixed", DIFF.replace("bad()", "good()"))
         self.send("recheck", [], [], [closed], [closed])
-        self.send("recheck", [F], ["N1"])
+        self.push_revision("again", DIFF)
+        verified = dict(check("N1", "open"), consequence="defect",
+                        reachability="kernel.py:3 calls bad() again")
+        self.send("recheck", [F], ["N1"], [verified])
         self.assertEqual(self.history["checks"]["R1-1"]["status"], "regressed")
-        self.assertEqual(self.report["origins"]["R1-1"], ["2", "old"])
+        self.assertEqual(self.report["origins"]["R1-1"], ["2", "again"])
 
     def test_disabled_local_check_does_not_disable_high_risk_gate(self):
         self.t.opts["local_enabled"] = False
