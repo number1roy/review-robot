@@ -174,6 +174,19 @@ class Delivery(TestCase):
         self.retry()
         self.assertEqual([c.args[3] for c in self.repo.post_inline.call_args_list],[3,4,4])
 
+    def test_description_changes_between_inline_writes(self):
+        self.reply['findings'].append(issue(title='other',line=4,code='more()'))
+        def moved(*args):
+            def head(n):
+                self.repo.snapshot=dict(base='base',title=str(n),body='new evidence')
+                return 'old'
+            self.repo.head=head
+            return {'id':1}
+        self.repo.post_inline.side_effect=moved
+        self.assertEqual(self.cycle(),'stale')
+        self.repo.post_inline.assert_called_once()
+        self.repo.post.assert_not_called()
+
     def test_new_head(self):
         def moved(*args):
             self.repo.version='new'

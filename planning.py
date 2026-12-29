@@ -106,13 +106,26 @@ def dependencies(paths, index):
     return [p for _, p in sorted(ranked)]
 
 
-def summarize(packet, batches, selected, rules, path, invoke, common_rules=None, stats=None):
+def summarize(
+    packet,
+    batches,
+    selected,
+    rules,
+    path,
+    invoke,
+    common_rules=None,
+    stats=None,
+    limit=None,
+):
     import efficiency
+
     summaries = []
     gaps = 0
     for batch in batches:
         estimate = 12000 + sum(len(f["diff"]) for f in batch) // 2
-        if stats and not efficiency.available(stats, 2, estimate=estimate + stats.get("main_estimate", 0)):
+        if stats and not efficiency.available(
+            stats, 2, estimate=estimate + stats.get("main_estimate", 0)
+        ):
             stats["modules_skipped_budget"] = len(batches) - len(summaries)
             break
         paths = {f["path"] for f in batch}
@@ -126,7 +139,10 @@ def summarize(packet, batches, selected, rules, path, invoke, common_rules=None,
             if isinstance(fact, dict):
                 if fact["request"]["path"] in paths:
                     facts.append(fact)
-            elif fact[0] in paths or (".pre-commit-config.yaml" in paths and fact[0] in ("check-output", "check-profile-selftest")):
+            elif fact[0] in paths or (
+                ".pre-commit-config.yaml" in paths
+                and fact[0] in ("check-output", "check-profile-selftest")
+            ):
                 facts.append(fact)
         body = dict(
             files=batch,
@@ -154,14 +170,96 @@ def summarize(packet, batches, selected, rules, path, invoke, common_rules=None,
 校验、注册和测试依据。gap 仅列阻碍判断的关键证据，完整时留空。不要评分。
 """
         )
-        result = invoke(
-            prompt + json.dumps(body, ensure_ascii=False), path, "module.json"
-        )
+        # The final review owns the complete evidence. Keep optional passes bounded.
+        request = prompt + json.dumps(body, ensure_ascii=False)
+        if limit and len(request.encode()) > 2 * limit:
+            body.update(
+                snapshot={"title": (body.get("snapshot") or {}).get("title")},
+                related=[],
+            )
+            request = prompt + json.dumps(body, ensure_ascii=False)
+        if limit and len(request.encode()) > 2 * limit:
+            body["context"] = {}
+            request = prompt + json.dumps(body, ensure_ascii=False)
+        if (limit and len(request.encode()) > 2 * limit) or (
+            stats
+            and not efficiency.available(
+                stats,
+                2,
+                estimate=len(request.encode()) // 2 + stats.get("main_estimate", 0),
+            )
+        ):
+            if stats is not None:
+                stats["modules_skipped_budget"] = len(batches) - len(summaries)
+            break
+        result = invoke(request, path, "module.json")
         if result["gap"].strip():
             gaps += 1
             result["gap_id"] = f"G{gaps}"
         summaries.append(dict(paths=sorted(paths), **result))
     return summaries
+
+
+def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
+    """Bound the actual serialized prompt, without mutating the original file list."""
+    import efficiency
+
+    def encode():
+        return prompt + json.dumps(
+            dict(
+                previous=previous,
+                selected_operator_hunks=refs,
+                uncertain=uncertain,
+                pr=packet,
+            ),
+            ensure_ascii=False,
+        )
+
+    text = encode()
+    maximum = limit * 2
+    if len(text.encode()) > maximum and packet.get("context"):
+        ctx = dict(packet["context"])
+        packet["context"] = ctx
+        for key in ("fragments", "before", "head"):
+            if ctx.get(key):
+                ctx[key] = [] if key == "fragments" else {}
+                ctx.setdefault("omitted_context", []).append(key)
+                text = encode()
+                if len(text.encode()) <= maximum:
+                    break
+    if len(text.encode()) > maximum:
+        reviewed = {p for m in packet.get("modules", []) for p in m["paths"]}
+        files = packet["files"]
+        # Keep unreviewed code in the final pass whenever possible.
+        keep = []
+        packet["files"] = keep
+        packet["module_only"] = []
+        packet["unread_files"] = []
+
+        def path_size(f):
+            return len(json.dumps(f["path"], ensure_ascii=False).encode()) + 2
+
+        available = maximum - len(encode().encode()) - sum(map(path_size, files))
+        for f in sorted(files, key=lambda f: f["path"] in reviewed):
+            size = len(json.dumps(f, ensure_ascii=False).encode()) + 2
+            size -= path_size(f)
+            if size <= available:
+                keep.append(f)
+                available -= size
+            else:
+                key = "module_only" if f["path"] in reviewed else "unread_files"
+                packet[key].append(f["path"])
+        text = encode()
+    size = (len(text.encode()) + 1) // 2
+    if stats is not None:
+        stats.update(
+            main_prompt_estimate=size,
+            module_only=len(packet.get("module_only", [])),
+            unread_files=len(packet.get("unread_files", [])),
+        )
+    if size > limit:
+        raise efficiency.BudgetExceeded("review rules and evidence exceed input limit")
+    return text
 
 
 def coverage(data, answer, uncertain):

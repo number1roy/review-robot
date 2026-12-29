@@ -130,7 +130,7 @@ launchctl bootstrap "gui/$(id -u)" "$plist"
 | max_retries | 3 | 首次失败后的重试次数 |
 | retry_delay | 60 | 第一次退避秒数，之后依次 120、240 秒 |
 | same_pr_concurrency | 1 | 同仓库同 PR 强制互斥，固定为 1 |
-| deduplicate_commit | true | 同一 PR、head、base 的普通重复请求回复使用提示。强制执行用 recheck 或 review fresh |
+| deduplicate_commit | true | 同一 PR、head、base、标题、描述、必要关联材料和检视配置的普通重复请求回复使用提示。强制执行用 recheck 或 review fresh |
 
 - 运行 `.venv/bin/python twin.py --status` 查看预览队列，`.venv/bin/python twin.py --publish --status` 只读查看正式队列。显示各状态总数和最多 100 条任务，优先展示排队和执行中任务，不会发评论。
 - pending 为等待执行或退避，running 为执行中，done 为完成，failed 为重试耗尽，duplicate 为重复提交，stale 为版本变化，unauthorized 为不再授权。队列启动时恢复上次异常退出的 running 任务。未保存结果的任务可能重新推理。已保存结果的任务优先检查远端回执，避免重复发布。
@@ -172,6 +172,10 @@ sqlite3 -readonly config.live.sqlite "SELECT sha,answer FROM tasks WHERE repo='g
 ## 摘要、增量与评分
 
 在打开的 PR 主讨论区单独评论完整指令。授权范围、并发上限、默认 review 和 recheck 保持不变。
+
+**验证材料与重试**　完整检视优先保留 PR 描述。长文超出输入预算时，每份材料最多分 8 批提取原文，受任务调用次数和 Token 预算共同限制。包含验收、依赖、验证或 Fixes 等提示的引用优先作为必要材料读取，普通背景引用读取不全不会单独阻止评分。识别依赖同一行的关键词，建议将验收要求和引用写在同一行。未读完必要材料、缺失代码或模型无法判断时暂缓总分，再发一条 score 会重新计算。分片普通执行错误在预算内重试一次，限流由调度器处理。
+
+**发布一致性**　发评论前复核代码与材料。首次发布前发现描述或必要材料变更时自动重算一次。已开始行内发布、重试时材料变化或材料再次变化会停止发送旧结果，已发出的行内评论不会撤回。升级前无材料指纹的旧记录会保留，首次新请求可能重新检视。
 
 **缓存与隐私**　summary 使用独立临时会话，score 优先读取同版本的完整检视或评分数据。缺少新版结构化依据时，score 在临时会话重新评估，只读取已有问题，不更新主会话或问题状态。缓存按仓库、PR、基线和目标提交、标题、描述与规则版本区分，评分还考虑 PR 接口返回的 CI、合并状态。没有主动监控外部证据文件。需要强制刷新评分时使用完整 recheck。SQL 数据和 Git 缓存仅保存在本机，不要提交或分享。
 

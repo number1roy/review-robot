@@ -115,7 +115,7 @@ def payload(name,cid,item):
     return (f"**{name} · {item['issue']}** · {item['body']}\n\n"+marker(name,cid,item))
 
 
-def deliver(twin,repo,n,cid,head,base,plan,current=None):
+def deliver(twin,repo,n,cid,head,base,plan,current=None,materials_current=None):
     """Persist each receipt. A retry reconciles uncertain writes before posting."""
     def save():
         with twin.db:
@@ -138,6 +138,8 @@ def deliver(twin,repo,n,cid,head,base,plan,current=None):
         if current and not current():
             return None
         if repo.head(n)!=head or repo.snapshot.get('base')!=base:
+            return False
+        if materials_current and not materials_current():
             return False
         item['state']='sending'
         save()

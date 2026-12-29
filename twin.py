@@ -49,7 +49,7 @@ class Twin:
         for column, kind in [('author','TEXT'), ('base','TEXT'), ('error','TEXT'),
                              ('ready','REAL DEFAULT 0'), ('started','REAL'), ('session_id','TEXT'),
                              ('review_json','TEXT'), ('completed','REAL'), ('inline_json','TEXT'),
-                             ('baseline','INTEGER'),('artifact','TEXT'),('artifact_kind','TEXT'),('fingerprint','TEXT')]:
+                             ('baseline','INTEGER'),('artifact','TEXT'),('artifact_kind','TEXT'),('fingerprint','TEXT'),('materials','TEXT')]:
             if column not in columns:
                 self.db.execute(f'ALTER TABLE tasks ADD COLUMN {column} {kind}')
         events.migrate(self.db)
@@ -74,12 +74,19 @@ class Twin:
     def poll(self,repo):
         events.poll(self,repo)
 
-    def generate(self,repo,n,cmd,head,meta):
+    def materials(self,repo,cmd,meta):
+        related=context.lookup(repo,meta,self.opts) if cmd not in ('help','summary') else []
+        fields={k:meta.get(k) for k in ('title','description_hash','body','base_ref','head_ref')}
+        # Background references can be unavailable without invalidating a review.
+        required=[{k:v for k,v in r.items() if k!='updated'}
+                  for r in related if r.get('required',True)]
+        return digest([fields,required,self.opts]), related
+
+    def generate(self,repo,n,cmd,head,meta,related):
         kind='summary' if cmd=='summary' else 'score'
         meta=dict(meta)
         if cmd not in ('help','summary') and self.opts['fetch_full_files']:
             context.common_base(repo,n,meta,head)
-        related=context.lookup(repo,meta,self.opts) if cmd not in ('help','summary') else []
         meta.update(related_hash=digest(related),policy_hash=digest(self.opts))
         fp=reports.fingerprint(kind,head,meta)
         if cmd=='help':
@@ -186,7 +193,7 @@ class Twin:
             return 'closed'
         meta = getattr(repo, 'snapshot', {})
         base = meta.get('base')
-        previous = self.db.execute('SELECT base FROM tasks WHERE repo=? AND task_id=?', key).fetchone()
+        previous = self.db.execute('SELECT base,materials FROM tasks WHERE repo=? AND task_id=?', key).fetchone()
         if sha and previous and previous[0] and previous[0] != base:
             return 'stale'
         logging.info('%s #%s head=%s base=%s CI=%s mergeable=%s',repo.key,n,head,base,meta.get('ci'),meta.get('mergeable'))
@@ -199,12 +206,18 @@ class Twin:
                 return 'duplicate' if duplicate else 'done'
         if sha and head != sha:
             return 'stale'
+        materials,related=self.materials(repo,cmd,meta)
+        def materials_current():
+            snapshot=getattr(repo,'snapshot',{})
+            return self.materials(repo,cmd,snapshot)[0] == materials
+        if answer and (not previous or previous[1]!=materials):
+            return 'stale'
         if not answer and cmd == 'review' and self.settings.deduplicate_commit:
             prior = self.db.execute("""SELECT 1 FROM tasks WHERE repo=? AND pr=? AND sha=?
                 AND status='done' AND cmd IN ('review','recheck','review fresh')
                 AND (baseline=1 OR (baseline IS NULL AND cmd!='review fresh' AND review_json IS NOT NULL))
-                AND base IS ? AND answer NOT LIKE '%未获取到可读差异%' LIMIT 1""",
-                (repo.key,n,head,base)).fetchone()
+                AND base IS ? AND materials=? AND answer NOT LIKE '%未获取到可读差异%' LIMIT 1""",
+                (repo.key,n,head,base,materials)).fetchone()
             if prior:
                 if not self.opts['reply_duplicate']:
                     return 'duplicate'
@@ -212,7 +225,7 @@ class Twin:
                 answer=(f'当前版本 `{head[:10]}` 已检视。复核历史问题请发 `@{self.name} recheck`，'
                         f'从头检视请发 `@{self.name} review fresh`。\n\n<!-- v6-duplicate -->'+marker)
                 with self.db:
-                    self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND task_id=?',(answer,*key))
+                    self.db.execute('UPDATE tasks SET answer=?,materials=? WHERE repo=? AND task_id=?',(answer,materials,*key))
         plan = []
         if answer:
             row = self.db.execute('SELECT inline_json FROM tasks WHERE repo=? AND task_id=?',key).fetchone()
@@ -220,8 +233,8 @@ class Twin:
         if not answer:
             memory = None
             with self.db:
-                self.db.execute('UPDATE tasks SET sha=?,base=? WHERE repo=? AND task_id=?', (head, base, *key))
-            text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta)
+                self.db.execute('UPDATE tasks SET sha=?,base=?,materials=? WHERE repo=? AND task_id=?', (head, base, materials, *key))
+            text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta,related)
             agent.remaining(1)
             footer = f'{self.name} · `{head[:10]}`'
             answer = f'{text}\n\n{footer}\n\n{marker}'
@@ -245,9 +258,20 @@ class Twin:
             return 'superseded'
         if repo.head(n) != head or getattr(repo, 'snapshot', {}).get('base') != base:
             return 'stale'
+        if not materials_current():
+            # No writes yet on the first delivery. Rebuild once from the new description.
+            if not any(item.get('state') in ('sending','sent') for item in plan):
+                with self.db:
+                    changed=self.db.execute('''UPDATE tasks SET answer=NULL,inline_json=NULL,
+                        review_json=NULL,session_id=NULL,artifact=NULL,artifact_kind=NULL,
+                        fingerprint=NULL,baseline=NULL,materials=NULL
+                        WHERE repo=? AND task_id=? AND attempts=0''',key)
+                if changed.rowcount:
+                    return 'pending'
+            return 'stale'
         if plan:
             delivered = inline.deliver(self,repo,n,cid,head,base,plan,
-                                       lambda: events.current(self,repo,n,cid,cmd))
+                                       lambda: events.current(self,repo,n,cid,cmd),materials_current)
             if delivered is None:
                 return 'superseded'
             if not delivered:
@@ -263,12 +287,12 @@ class Twin:
                             content,separator,tail=answer.rpartition(marker)
                         answer=content.rstrip()+'\n\n**未能行内发布**\n'+info+'\n\n'+separator.lstrip()+tail
                         with self.db:
-                            self.db.execute('UPDATE tasks SET answer=? WHERE repo=? AND task_id=?',(answer,*key))
+                            self.db.execute('UPDATE tasks SET answer=?,materials=? WHERE repo=? AND task_id=?',(answer,materials,*key))
         if self.publish:
             if plan:
                 if not events.current(self,repo,n,cid,cmd):
                     return 'superseded'
-                if repo.head(n)!=head or repo.snapshot.get('base')!=base:
+                if repo.head(n)!=head or repo.snapshot.get('base')!=base or not materials_current():
                     return 'stale'
             repo.post(n, answer)
         else:
@@ -300,7 +324,7 @@ class Twin:
 
     def execute(self, repo, cid, n, cmd, sha, answer, attempts, author):
         started=time.monotonic()
-        stats=dict(version='6.6.3.post1',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
+        stats=dict(version='6.6.3.post2',requested_mode=cmd,calls=0,max_model_calls=self.opts['max_model_calls'],token_budget=self.opts['token_budget'])
         meter=agent.usage.set(stats)
         ready, error = 0, None
         token = agent.deadline.set(time.monotonic()+self.settings.task_timeout)

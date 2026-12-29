@@ -5,6 +5,10 @@ from threading import Lock
 from verification.evidence import digest
 
 
+class RateLimited(RuntimeError):
+    pass
+
+
 class BudgetExceeded(RuntimeError):
     pass
 

@@ -1,7 +1,6 @@
 """Pinned, same-repository evidence. No URL from the PR is fetched directly."""
 
 import base64
-import claim_evidence
 import re
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -39,11 +38,36 @@ def references(repo, meta):
     return list(dict.fromkeys(refs))
 
 
+DEPENDENCY = re.compile(
+    r"(?i)\b(?:fix(?:es|ed)?|clos(?:es|ed)|resolve[sd]?|requires?|depends? on|"
+    r"acceptance|criteria|validation|verification|evidence|benchmark|test results?)\b"
+    r"|验收|验证|依据|依赖|需求|测试结果|实验数据|证据"
+)
+
+
+def dependencies(repo, meta):
+    """Explicit dependencies take precedence over incidental mentions."""
+    lines = (meta.get("title", "") + "\n" + meta.get("body", "")).splitlines()
+    required = set(
+        references(
+            repo, {"body": "\n".join(line for line in lines if DEPENDENCY.search(line))}
+        )
+    )
+    return sorted(
+        ((kind, n, (kind, n) in required) for kind, n in references(repo, meta)),
+        key=lambda x: not x[2],
+    )
+
+
 def lookup(repo, meta, opts):
     refs = []
     if not opts["fetch_related_issues"] or not hasattr(repo, "api"):
         return refs
-    for kind, n in references(repo, meta)[: opts["max_related_issues"]]:
+    for index, (kind, n, required) in enumerate(dependencies(repo, meta)):
+        if index >= opts["max_related_issues"]:
+            if required:
+                refs.append(dict(kind=kind, number=n, required=True, unavailable=True))
+            break
         try:
             x = repo.api(f"/{kind}/{n}")
             body = x.get("body") or ""
@@ -51,9 +75,10 @@ def lookup(repo, meta, opts):
                 dict(
                     kind="pulls" if x.get("pull_request") else kind,
                     number=n,
+                    required=required,
                     state=x.get("state"),
                     title=(x.get("title") or "")[:400],
-                    **claim_evidence.describe(body, 8192),
+                    body=body,
                     updated=x.get("updated_at"),
                     digest=digest(body),
                 )
@@ -61,7 +86,7 @@ def lookup(repo, meta, opts):
         except (ValueError, OSError) as exc:
             if getattr(exc, "code", 0) == 429:
                 raise
-            refs.append(dict(kind=kind, number=n, unavailable=True))
+            refs.append(dict(kind=kind, number=n, required=required, unavailable=True))
     return refs
 
 

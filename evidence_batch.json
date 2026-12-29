@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "quotes"],
+  "properties": {
+    "status": {"type": "string", "enum": ["evidence", "irrelevant", "unresolved"]},
+    "summary": {"type": "string"},
+    "quotes": {"type": "array", "items": {"type": "string"}}
+  }
+}

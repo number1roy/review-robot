@@ -1,4 +1,5 @@
 """Render reports and cache only artifacts belonging to successful tasks."""
+import claim_evidence
 import hashlib
 import json
 import re
@@ -23,7 +24,7 @@ def fingerprint(kind,head,meta):
         fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
-    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'claim_evidence.py',ROOT/'claim.json',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'claim_evidence.py',ROOT/'claim.json',ROOT/'evidence_batch.json',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
@@ -48,10 +49,20 @@ def cached(db,key,n,kind,fp):
         AND (artifact_kind=? OR (?='score' AND review_json IS NOT NULL))
         AND (?='score' OR fingerprint=?)
         ORDER BY completed DESC,rowid DESC LIMIT 1""",(key,n,kind,kind,kind,fp)).fetchone()
-    return json.loads(row[0]) if row and row[0] and row[1:]==(fp,kind) else None
+    if not row or not row[0] or row[1:] != (fp,kind):
+        return None
+    artifact = json.loads(row[0])
+    # Keep incomplete reports for audit, but allow the next command to recover.
+    if kind == 'score' and (artifact.get('points') is None or
+                            any(r['value']=='unknown' for r in artifact['rows'])):
+        return None
+    return artifact
 
 
 def summary(data,invoke,path):
+    if 'snapshot' in data:
+        meta=data['snapshot']
+        data=dict(data,snapshot=dict(meta,**claim_evidence.describe(meta.get('body',''),65536)))
     rules=(ROOT/'skills/pr-summary/SKILL.md').read_text()
     result=invoke(rules+'\n'+json.dumps(data,ensure_ascii=False),path,'summary.json')
     changes='\n'.join('- '+s for s in result['changes'][:6])
