@@ -20,6 +20,7 @@ import time
 from urllib.error import HTTPError
 
 import agent
+import rules
 import adjudication
 import review_memory
 import inline
@@ -272,7 +273,7 @@ class Twin:
         if sha and head != sha:
             return 'stale'
         materials,related=self.materials(repo,cmd,meta)
-        policy=digest([VERSION,agent.REVIEW_ID,self.opts])
+        policy=digest([VERSION,agent.REVIEW_ID,rules.LOCK["commit"],self.opts])
         legacy = bool(answer and previous and previous[2] is None)
 
         def matches(snapshot, current, refs):
@@ -474,6 +475,7 @@ def main():
     state = path.with_suffix('.' + mode + '.sqlite')
     if args.status:
         return show_status(state)
+    rules.install()
     options = config.get('scheduler',{}).copy()
     options.setdefault('poll_interval',config.get('interval',60))
     settings = Settings(**options)
@@ -484,7 +486,7 @@ def main():
     lock = open(str(state) + '.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     twin = Twin(state, config['name'], args.publish, lambda data: agent.review(data, cli), settings, config)
-    logging.info('%s %s workers=%s', mode, state,settings.max_workers)
+    logging.info('%s %s workers=%s skill=%s source=%s', mode, state,settings.max_workers,agent.REVIEW_ID,rules.LOCK['commit'])
     stop = Event()
     signal.signal(signal.SIGTERM,lambda *_: stop.set())
     signal.signal(signal.SIGINT,lambda *_: stop.set())

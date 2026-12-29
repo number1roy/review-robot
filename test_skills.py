@@ -75,3 +75,38 @@ class Rules(TestCase):
             flow.run.assert_called_once()
         finally:
             flow.doCleanups()
+
+
+class PinnedSkills(TestCase):
+    def test_clean_install_and_cache(self):
+        import subprocess
+        import tempfile
+        import rules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'repo'
+            dest = Path(tmp) / 'project' / 'cache'
+            source.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=source).decode().strip()
+
+            git('init', '-q')
+            for name in rules.LOCK['files']:
+                target = source / 'skills' / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_bytes((rules.DEST / name).read_bytes())
+            git('add', 'skills')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                'commit', '-qm', 'skills')
+            commit = git('rev-parse', 'HEAD')
+            with patch.object(rules, 'SOURCE', str(source)), patch.object(rules, 'DEST', dest), \
+                    patch.dict(rules.LOCK, commit=commit):
+                rules.install()
+                skill = rules.skill_folder('imreview-v3') / 'SKILL.md'
+                self.assertIn('Revision 3.1.', skill.read_text())
+                with patch.object(subprocess, 'check_output', side_effect=AssertionError):
+                    rules.install()
+                    skill.write_text('modified')
+                    with self.assertRaisesRegex(ValueError, 'imreview-v3/SKILL.md'):
+                        rules.install()

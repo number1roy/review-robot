@@ -1,6 +1,6 @@
-# Review Robot · ReviewTwin V6.6.2
+# Review Robot · ReviewTwin
 
-当前开发分支为 V6.6.3，见[配置与验证说明](docs/v6.6.md)。以下克隆命令安装已发布的稳定版。
+以下命令安装 main 分支的当前版本。详见[配置与验证说明](docs/v6.6.md)。
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
@@ -23,7 +23,7 @@
 ### 2. 启动向导
 
 ```bash
-git clone --branch v6.6.2 https://github.com/number1roy/review-robot.git
+git clone --branch main https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py
 ```
@@ -57,9 +57,9 @@ security add-generic-password -U -a review-twin -s review-twin.gitcode -w
 
 ## 规则与验证
 
-部署脚本用 Git 从 [技能源仓库](https://github.com/number1roy/vllm-omni-test-result) 读取 [锁定版本和 SHA-256 清单](skills.lock.json) 中的 Markdown，放入本项目 `.review-skills/`。不覆盖全局技能。已有缓存会重新校验。外部规则的许可和使用条件以原仓库为准。摘要规则随项目提供。
+部署脚本用 Git 从 [agent-skills](https://github.com/number1roy/agent-skills) 读取 [锁定版本和 SHA-256 清单](skills.lock.json) 中的 Markdown，放入本项目 `.review-skills/`。不覆盖全局技能。已有缓存会重新校验。外部规则的许可和使用条件以原仓库为准。摘要规则随项目提供。
 
-如本机已安装 imreview-v3 Revision 3.1，执行 `python3 rules.py --imreview-v31` 后重启服务。脚本从 `$CODEX_HOME/skills/imreview-v3`（默认 `~/.codex/skills/imreview-v3`）复制主规则和参考文档，按锁文件校验后启用。该版本的正文未随项目分发。校验失败时请检查本机版本。已启用的项目每次启动都会校验，未启用的项目使用公开的 v2。
+默认启用 `imreview-v3`（Revision 3.1），算子片段另用 `ascend-op-review`。首次启动从锁定提交的 `skills/` 目录安装规则，无需在 Codex 中预装。旧的本地副本不再参与加载。重启时校验缓存，校验失败会停止启动。需修复损坏的缓存时，移走 `.review-skills/<锁定提交>/` 后重新运行 `python3 rules.py`。如需兼容 v2，启动时设置环境变量 `REVIEW_ROBOT_SKILL=imreview-v2`。
 
 ```bash
 python3 rules.py          # 仅安装或校验规则，无需平台令牌

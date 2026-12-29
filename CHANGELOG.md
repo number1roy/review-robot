@@ -1,5 +1,9 @@
 # 版本记录
 
+## 未发布
+
+- 从 number1roy/agent-skills 的固定提交自动安装 imreview-v3 Revision 3.1、兼容版 v2 及 ascend-op-review。启动时校验项目缓存，规则提交变更后重新检视。
+
 ## v6.6.3.post6.4 · 2026-12-29
 
 - 支持固定本地 imreview-v3 Revision 3.1，增加变更检查、测试有效性、回归及严重度校准规则。
