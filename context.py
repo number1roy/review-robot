@@ -1,6 +1,7 @@
 """Pinned, same-repository evidence. No URL from the PR is fetched directly."""
 
 import base64
+import claim_evidence
 import re
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -52,7 +53,7 @@ def lookup(repo, meta, opts):
                     number=n,
                     state=x.get("state"),
                     title=(x.get("title") or "")[:400],
-                    body=body[:4000],
+                    **claim_evidence.describe(body, 8192),
                     updated=x.get("updated_at"),
                     digest=digest(body),
                 )

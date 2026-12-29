@@ -23,7 +23,7 @@ def fingerprint(kind,head,meta):
         fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
-    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'claim_evidence.py',ROOT/'claim.json',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
@@ -58,6 +58,8 @@ def summary(data,invoke,path):
     text=f"**修改目的**\n\n{result['purpose']}\n\n**主要修改**\n\n{changes}\n\n**影响范围**\n\n{result['impact']}"
     if data.get('skipped'):
         text+=f"\n\n未覆盖 {data['skipped']} 个文件。"
+    if data.get('snapshot',{}).get('body_truncated'):
+        text+='\n\nPR 描述过长，仅概述已读取的章节。'
     return text.replace('@','＠')
 
 

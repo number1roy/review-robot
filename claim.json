@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "reason"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["absent", "contradicted", "material", "bounded", "supported", "inapplicable", "unknown"],
+      "description": "absent 无可用证据, contradicted 关键主张被证伪, material 有部分支持但缺口重大, bounded 有具体证据且缺口有限, supported 充分支持, inapplicable 不适用, unknown 无法核实"
+    },
+    "reason": {"type": "string"}
+  }
+}
