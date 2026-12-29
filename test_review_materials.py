@@ -1,5 +1,6 @@
 """Exercise real scoring, queue and delivery code without platform or model access."""
 
+from regression_fixtures import module_reply
 import json
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -82,6 +83,50 @@ class EvidenceGuards(TestCase):
         self.assertEqual(batch["round_tables"][0]["rows"], 16)
         self.assertEqual(batch["round_tables"][0]["first_ids"], [0])
 
+        self.assertEqual(batch["csv_sources"], [dict(offset=0, text=body)])
+
+    def test_csv_preserves_conditions_and_failures(self):
+        header = "shape,round,status,ms\r\n"
+        raw = header + '"甲,乙",0,FAIL,30\r\n' + header + "x,1,PASS,22\r\n"
+        body = "实验条件 ABBA 10 轮\n" + "说明\n" * 200 + raw + "\n对照组 OOM"
+        rows, cost, complete = claims.csv_sources(body, 10000)
+        self.assertTrue(complete)
+        for row in rows:
+            self.assertTrue(body.startswith(row["text"], row["offset"]))
+        saved = "".join(row["text"] for row in rows)
+        for part in ("实验条件 ABBA 10 轮", raw, "对照组 OOM"):
+            self.assertIn(part, saved)
+        self.assertTrue(claims.csv_sources(body, cost)[2])
+        self.assertFalse(claims.csv_sources(body, cost - 1)[2])
+
+    def test_csv_split_inside_header_and_row(self):
+        table = 'baseline,actual,status\n"1,234",100,FAIL\n'
+        prefix = "测" * 50000 + "\n"
+        chunks = [prefix + table[:4], table[4:26], table[26:] + "测" * 50000]
+        body = "".join(chunks)
+        with patch.object(claims, "parts", return_value=iter(chunks)):
+            item = self.prepare(
+                body,
+                Mock(return_value=dict(status="irrelevant", summary="日志", quotes=[])),
+            )
+        self.assertIn(table, item["csv_sources"][0]["text"])
+        self.assertTrue(
+            body.startswith(
+                item["csv_sources"][0]["text"], item["csv_sources"][0]["offset"]
+            )
+        )
+
+    def test_csv_overflow_blocks_scoring(self):
+        body = "round,ms\n" + "0,12345\n" * 40000
+        reply = dict(status="irrelevant", summary="日志", quotes=[])
+        item = self.prepare(body, Mock(return_value=reply))
+        self.assertTrue(item["csv_incomplete"])
+        self.assertTrue(item["body_truncated"])
+        self.assertNotIn("csv_sources", item)
+        answer = result()
+        claims.check(answer, dict(snapshot=item), Mock(), "auto", None)
+        self.assertEqual(answer["ratings"][3]["value"], "unknown")
+
     def test_dense_table_preserves_negative_tail(self):
         body = (
             "| baseline | actual |\n" + "| 20 ms | 11 ms |\n" * 500 + "| 20 ms | FAIL |"
@@ -98,7 +143,7 @@ class EvidenceGuards(TestCase):
         self.assertEqual(call.call_count, 4)
         call = Mock(side_effect=RuntimeError("CLI failed"))
         self.assertTrue(self.prepare(body, call)["body_truncated"])
-        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_count, 6)
         call = Mock(side_effect=agent.RateLimited())
         with self.assertRaises(agent.RateLimited):
             self.prepare(body, call)
@@ -117,7 +162,7 @@ class EvidenceGuards(TestCase):
                 return_value=dict(status="unresolved", summary="缺失", quotes=[])
             )
             claims.prepare(packet, "", {}, options(), None, invoke, "auto")
-            self.assertEqual(invoke.call_count, int(r["required"]))
+            self.assertEqual(invoke.call_count, 7 if r["required"] else 0)
             for value in ["NA", "3", "2"]:
                 answer = result()
                 answer["ratings"][3]["value"] = value
@@ -137,7 +182,7 @@ class EvidenceGuards(TestCase):
                 len(prompt.encode()), 2 * options()["session_input_limit"]
             )
             if schema == "module.json":
-                return dict(gap="", findings=[], contracts=[])
+                return module_reply()
             pr = json.loads(prompt.splitlines()[-1])["pr"]
             self.assertEqual(pr["snapshot"]["body"], "本轮验收通过")
             self.assertTrue(pr["module_only"])

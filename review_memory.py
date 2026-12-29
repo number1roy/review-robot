@@ -2,6 +2,8 @@
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
+import inline
+import adjudication
 import json
 from pathlib import Path
 from uuid import UUID,uuid4
@@ -104,24 +106,39 @@ class Memory:
                 'false_positive':'已撤销（原检视误报）','regressed':'再次出现'}
         lines = []
         verified = {}
+        updated = {}
+        current_risks = {}
+        reassessed = answer.get("reassessed", {})
+        if reassessed:
+            texts, _ = inline.prepare(data["files"], list(reassessed.values()))
+            updated = dict(zip(reassessed, texts))
         for key, issue in old.items():
-            check = checks.get(key,{})
-            status = check.get('status','unknown')
-            proof = check.get('evidence','').strip()
+            check = checks.get(key, {})
+            status = check.get("status", "unknown")
+            proof = check.get("evidence", "").strip()
             if not proof:
-                status='unknown'
+                status = "unknown"
             verified[key] = dict(status=status, evidence=proof)
-            if status in ('open','unknown','regressed'):
-                active[key]=issue
+            if status in ("open", "unknown", "regressed"):
+                active[key] = updated.get(key, issue) if status == "open" else issue
             else:
-                archive[key]=dict(status=status,issue=issue)
-            reason=' '.join(proof.split())[:140] if proof else '本轮没有独立确认该项'
-            initial=check.get('initial')
-            if initial and status=='unknown' and initial['status'] in labels:
-                verified[key]['initial']=initial
-                detail=' '.join(initial['evidence'].split())[:120]
-                reason=f"{reason}，主检视初判{labels[initial['status']]}（{detail}）"
-            lines.append(f'{key} {labels[status]} · {reason}')
+                archive[key] = dict(status=status, issue=issue)
+            reason = " ".join(proof.split())[:140] if proof else "本轮没有独立确认该项"
+            if key in updated and status == "open":
+                current_risks[key] = adjudication.risk(reassessed[key])
+                before = previous.get("risks", {}).get(key)
+                if before and before[0] != current_risks[key][0]:
+                    verified[key]["severity_change"] = [
+                        before[0],
+                        current_risks[key][0],
+                    ]
+                    reason = f"{before[0]} → {current_risks[key][0]} · {reason}"
+            initial = check.get("initial")
+            if initial and status == "unknown" and initial["status"] in labels:
+                verified[key]["initial"] = initial
+                detail = " ".join(initial["evidence"].split())[:120]
+                reason = f"{reason}，主检视初判{labels[initial['status']]}（{detail}）"
+            lines.append(f"{key} {labels[status]} · {reason}")
         for i,text in enumerate(answer['findings'],1):
             prefix='T' if self.ephemeral else 'R'
             key=answer.get('regressions',{}).get(str(i),f'{prefix}{cycle}-{i}')
@@ -146,6 +163,8 @@ class Memory:
         self.result = dict(round=cycle, head=data['head'], base=data.get('snapshot',{}).get('base'),
                            score=score, weights=weights, roots=roots, archive=archive, ids=ids,
                            partial=bool(partial),mode=data.get('command'), open=active, checks=verified, rebuilt=self.rebuilt)
+        if current_risks:
+            self.result["risks"]=current_risks
         self.result["signatures"]=signatures
         self.result["matched_anchors"]={k:a for k,(_,a) in answer.get("matched",{}).items()}
         if self.fresh or previous.get('work_id'):

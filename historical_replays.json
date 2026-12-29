@@ -1,0 +1,52 @@
+{
+  "1219": {
+    "title": "Plugin build",
+    "fragments": [
+      [1211, "# 14 passed in 0.46s (6/6 in test_build_plugin.py, 8/8 in test_suite_partition.py)"],
+      [1258, "BUILD_RC=0 MAX_JOBS=2 RSS 2911.4 MiB"],
+      [90, "Successfully copied 1 .so files"]
+    ],
+    "responses": [
+      ["# 14 passed in 0.46s"],
+      ["# 14 passed in 0.46s (6/6 in test_build_plugin.py, 8/8 in test_suite_partition.py)", "BUILD_RC=0", "2911.4 MiB"],
+      ["Successfully copied"]
+    ],
+    "validation": "",
+    "claim": "未提供同条件无限并行对照",
+    "score": 90
+  },
+  "1242": {
+    "title": "[Docs]v3.3.0分支英文资料AIDD扫描问题修改",
+    "fragments": [
+      [141, "Fixes [#669](https://gitcode.com/Ascend/MindIE-SD/issues/669)"],
+      [341, "术语/专有名词统一：AscendC→Ascend C"],
+      [375, "共修改 32 个文件。测试计划 N/A"]
+    ],
+    "responses": [
+      ["[Docs]v3.3.0分支英文资料AIDD扫描问题修改", "Fixes [#669](https://gitcode.com/Ascend/MindIE-SD/issues/669)"],
+      ["术语/专有名词统一"],
+      ["共修改 32 个文件"]
+    ],
+    "unresolved": {"status":"unresolved","quotes":["Fixes [#669](https://gitcode.com/Ascend/MindIE-SD/issues/669)"],"summary":"当前正文仅声明修复问题，缺少验收条件"},
+    "scope": "描述为 32 个文件，清单为 31 个",
+    "validation": "未附 AIDD 复扫结果",
+    "claim": "",
+    "score": 83
+  },
+  "1244": {
+    "title": "Layout benchmark",
+    "fragments": [
+      [5907, "pr_head=85acf00f77\n10 rounds ABBA\n| case1_qkvg | warm | 223.226 | 164.951 | 26.11% |\n"],
+      [5907, "\n## Raw samples\nround,ms\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n0,123\n"],
+      [5907, "## Limitations\nadvanced_index duration_sum_us: 899.6360000000001\nindex_copy duration_sum_us: 684.661"]
+    ],
+    "responses": [
+      ["| case1_qkvg | warm | 223.226 | 164.951 | 26.11% |"],
+      ["round,ms"],
+      ["899.6360000000001","684.661"]
+    ],
+    "validation": "公开入口参数转发缺少测试",
+    "claim": "仅展示第 0 轮样本，无法复算十轮中位数",
+    "score": 83
+  }
+}

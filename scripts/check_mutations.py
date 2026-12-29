@@ -1,0 +1,347 @@
+"""Assert that selected historical defects fail their regression tests in a copy."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+SCOPE = (
+    "test_pr_regressions.DocumentationCases.test_1242_global_scope_and_cross_module_gap"
+)
+LIMITS = "test_review_contracts.Limits."
+CASES = [
+    (
+        "context.py",
+        "audit = audit_changes(repo, data, opts)",
+        "audit = None",
+        "test_review_contracts.GitCodeFlow.test_tree_connected",
+    ),
+    ("module.json", None, None, "test_review_contracts.ModuleContract.test_schema"),
+    (
+        "claim_evidence.py",
+        "index >= 8",
+        "index >= 99",
+        LIMITS + "test_eight_chunk_limit",
+    ),
+    ("planning.py", "batch_count=len(batches)", "batch_count=1", SCOPE),
+    ("agent.py", "prompt+=planning.SCOPE_RULES", 'prompt+=""', SCOPE),
+    (
+        "claim_evidence.py",
+        'offset=offset + origin["offset"]',
+        'offset=origin["offset"]',
+        LIMITS + "test_repair_offset",
+    ),
+    (
+        "claim_evidence.py",
+        "pos = body.find(q)",
+        "pos = -1",
+        LIMITS + "test_unique_previous_quote",
+    ),
+    (
+        "planning.py",
+        "for source in (row, metadata)",
+        "for source in (row,)",
+        "test_review_contracts.Platform.test_nested_flags",
+    ),
+    (
+        "claim_evidence.py",
+        'item["csv_sources"] = raw',
+        'item["csv_sources"] = []',
+        "test_review_materials.EvidenceGuards.test_csv_rounds_match_full_and_batched",
+    ),
+    (
+        "claim_evidence.py",
+        "share = space - reserved",
+        "share = space",
+        "test_context_repair.Allocation.test_later_dependency_reserved",
+    ),
+    (
+        "review_context.py",
+        'target, base = meta.get("base"), meta.get("merge_base")',
+        "target, base = None, None",
+        "test_context_repair.EffectiveContext.test_target_change",
+    ),
+    (
+        "planning.py",
+        'for row in ctx.get("contracts", [])',
+        "for row in []",
+        "test_context_repair.EffectiveContext.test_module_received_contract",
+    ),
+    (
+        "claim_evidence.py",
+        'any(x.get("body_truncated") for x in required)',
+        "False",
+        "test_context_repair.Allocation.test_unread_not_scored",
+    ),
+    (
+        "context.py",
+        "and not TRIAL.search(clause)",
+        "and True",
+        "test_context_repair.References.test_trial_is_background",
+    ),
+    (
+        "claim_evidence.py",
+        "min(28000, budget // 3)",
+        "0",
+        "test_context_repair.Delivery.test_large_issue_beside_full_diff",
+    ),
+    (
+        "context.py",
+        "            if DIRECT.search(clause):",
+        '            inherited = "background"\n            if DIRECT.search(clause):',
+        "test_post5.Dependencies.test_unavailable_acceptance",
+    ),
+    (
+        "twin.py",
+        "if legacy:",
+        "if False:",
+        "test_post5.PendingDelivery.test_upgrade_retry",
+    ),
+    (
+        "claim_evidence.py",
+        "retained=raw,",
+        "retained=(),",
+        "test_post5.RawEvidence.test_dense_csv_once",
+    ),
+    (
+        "review_context.py",
+        "if not depth and not RESOURCE.search(current):",
+        "if changed and not depth and not RESOURCE.search(current):",
+        "test_post5.EffectiveSource.test_unchanged_forwarder",
+    ),
+    (
+        "review_context.py",
+        "if len(found) != 1 or found[0][0] not in tree.body:",
+        "if len(found) != 1:",
+        "test_post5.EffectiveSource.test_conditional_and_rebound",
+    ),
+    (
+        "review_context.py",
+        "return text[:end]",
+        "return text[:limit]",
+        "test_post5.EffectiveSource.test_complete_line_only",
+    ),
+    (
+        "adjudication.py",
+        'if levels & {"P0", "P1"}:',
+        'if "P0" in levels:',
+        "test_post6.Decisions.test_priority",
+    ),
+    (
+        "adjudication.py",
+        'if check.get("status") == "unknown":',
+        "if False:",
+        "test_post6.Decisions.test_1229_recheck",
+    ),
+    (
+        "adjudication.py",
+        "reasons <= seen",
+        "reasons & seen",
+        "test_post6.Decisions.test_mixed_reasons",
+    ),
+    (
+        "adjudication.py",
+        "return start if text.find(quote, start + 1) < 0 else -1",
+        "return start",
+        "test_post63.Decisions.test_overlap",
+    ),
+    (
+        "adjudication.py",
+        'old.get("snapshot") == stamp',
+        "True",
+        "test_post6.Evidence.test_drift",
+    ),
+    (
+        "claim_evidence.py",
+        "src = original or packet",
+        "src = packet",
+        "test_post6.Evidence.test_1302_blind_same_sources",
+    ),
+    (
+        "claim_evidence.py",
+        "if cost > min(limit, left):",
+        "if False:",
+        "test_post6.Evidence.test_budget",
+    ),
+    (
+        "claim_evidence.py",
+        "file_scope=scope,",
+        "file_scope=dict(scope,status='not_checked'),",
+        "test_post6.Evidence.test_verified_scope_1242",
+    ),
+    (
+        "scripts/replay_pr.py",
+        "if full != baseline or split != baseline:",
+        "if full != split:",
+        "test_post6.Evidence.test_repeat_detects_between_runs",
+    ),
+    (
+        "adjudication.py",
+        "order.insert(0, 3)",
+        "order.append(3)",
+        "test_post63.Decisions.test_zero",
+    ),
+    (
+        "adjudication.py",
+        'record.get("risks", {}).get(key) or previous.get("risks", {}).get(key)',
+        'previous.get("risks", {}).get(key)',
+        "test_post63.Decisions.test_upgrade",
+    ),
+    (
+        "adjudication.py",
+        'if value == "3" and unproven(audit):',
+        "if False:",
+        "test_post63.Decisions.test_invalid_source",
+    ),
+    (
+        "context.py",
+        "sha = tree_ref(repo, sha)",
+        "sha = sha",
+        "test_post63.Decisions.test_github_tree",
+    ),
+    (
+        "agent.py",
+        'packet["example_checks"]=checks',
+        'packet["example_checks"]=[]',
+        "test_post63.Decisions.test_example_pipeline",
+    ),
+    (
+        "quality_gate.py",
+        "elif index == 3 and distinct & used:",
+        "elif False:",
+        "test_post63.Decisions.test_shared_finding_forces_check",
+    ),
+    (
+        "adjudication.py",
+        "if offset < 0 or relation",
+        "if relation",
+        "test_post63.Decisions.test_historical_proof_link",
+    ),
+    (
+        "planning.py",
+        "if reference in constants:",
+        "if False:",
+        "test_post63.Decisions.test_constant_branch_hint",
+    ),
+    (
+        "adjudication.py",
+        'if relation in anchors and relation.startswith("V"):',
+        "if False:",
+        "test_post63.Decisions.test_proof_ids",
+    ),
+    (
+        "adjudication.py",
+        "pos = locate(provided.get(source), quote)",
+        "pos = 0",
+        "test_post63.Decisions.test_misbound_proof_ids",
+    ),
+    (
+        "adjudication.py",
+        'if anchor.get("version") != "historical"',
+        'if True',
+        "test_post64.Contracts.test_history",
+    ),
+    (
+        "adjudication.py",
+        'if value == "3" and "claims" in answer and not claims:',
+        'if False:',
+        "test_post64.Contracts.test_missing_claims",
+    ),
+    (
+        "adjudication.py",
+        'shared = refs & verified_refs',
+        'shared = set()',
+        "test_post64.Contracts.test_duplicate",
+    ),
+    (
+        "adjudication.py",
+        'if re.fullmatch(r"[CV]\\d+", quote.strip(), re.I):',
+        'if quote == key and key in anchors:',
+        "test_post64.Contracts.test_misbound",
+    ),
+    (
+        "context.py",
+        r"\bindependent merge\b",
+        "independent",
+        "test_post64.Contracts.test_dependency",
+    ),
+    (
+        "adjudication.py",
+        'and offset < pos + len(quote)',
+        'and False',
+        "test_post64.Contracts.test_overlapping_relation",
+    ),
+]
+
+
+def change(original, before, after):
+    if before is None:
+        schema = json.loads(original)
+        for field in ("missing_diffs", "documentation_checks"):
+            schema["properties"].pop(field)
+            schema["required"].remove(field)
+        return json.dumps(schema)
+    if original.count(before) != 1:
+        raise ValueError(f"Mutation target changed: {before}")
+    return original.replace(before, after)
+
+
+def run(folder, *tests):
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", "-q", *tests],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        env={**os.environ, "HOME": str(folder), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+
+def main():
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for pattern in ("*.py", "*.json"):
+            for path in ROOT.glob(pattern):
+                if path.name == "config.example.json" or not path.name.startswith(
+                    "config"
+                ):
+                    shutil.copyfile(path, folder / path.name)
+        for name in ("verification", "skills", ".review-skills", "scripts"):
+            if (ROOT / name).is_dir():
+                shutil.copytree(
+                    ROOT / name,
+                    folder / name,
+                    ignore=shutil.ignore_patterns("__pycache__", ".git"),
+                )
+        baseline = run(folder, *dict.fromkeys(case[3] for case in CASES))
+        if baseline.returncode:
+            raise SystemExit(baseline.stdout + baseline.stderr)
+        for name, before, after, test in CASES:
+            target = folder / name
+            original = target.read_text()
+            target.write_text(change(original, before, after))
+            try:
+                result = run(folder, test)
+            finally:
+                target.write_text(original)
+            error = result.stderr
+            method = test.split(".")[-1]
+            if (
+                result.returncode != 1
+                or f"FAIL: {method} " not in error
+                or "ERROR:" in error
+                or "AssertionError" not in error
+            ):
+                raise SystemExit(
+                    f"Undetected or invalid mutation {name} {before}: {test}\n{error[:1500]}"
+                )
+            print("Detected", name, before or "schema rollback")
+        print(f"Mutation checks: {len(CASES)}/{len(CASES)} detected")
+
+
+if __name__ == "__main__":
+    main()

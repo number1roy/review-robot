@@ -1,3 +1,4 @@
+from regression_fixtures import assert_help
 import json
 import os
 from pathlib import Path
@@ -153,7 +154,7 @@ class Flow(unittest.TestCase):
         self.rows = [comment(1,'@alex-ai help')]
         self.cycle()
         self.run.assert_not_called()
-        self.assertIn('recheck',self.posts[0][1])
+        assert_help(self,self.posts[0][1],'alex-ai')
 
     def test_preview(self):
         self.t.publish=False

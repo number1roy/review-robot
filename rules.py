@@ -1,4 +1,5 @@
 """Use project-pinned review instructions without modifying global Codex skills."""
+import argparse
 import hashlib
 import json
 import os
@@ -12,7 +13,42 @@ DEST = ROOT / '.review-skills' / LOCK['commit']
 SOURCE = 'https://github.com/number1roy/vllm-omni-test-result.git'
 
 
+V31 = ROOT / '.review-skills' / 'imreview-v3'
+
+
+def verify_v31(folder):
+    for name, expected in LOCK['imreview-v3.1'].items():
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != expected:
+            raise ValueError('imreview-v3.1 规则校验失败 ' + name)
+
+
+def install_v31():
+    source = Path(os.getenv('CODEX_HOME') or Path.home()/'.codex') / 'skills/imreview-v3'
+    if V31.exists():
+        verify_v31(V31)
+        return
+    V31.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=V31.parent) as tmp:
+        out = Path(tmp) / 'rules'
+        for name in LOCK['imreview-v3.1']:
+            target = out / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((source / name).read_bytes())
+        verify_v31(out)
+        out.rename(V31)
+
+
+if V31.exists():
+    verify_v31(V31)
+    REVIEW = 'imreview-v3'
+else:
+    REVIEW = 'imreview-v2'
+REVIEW_ID = 'imreview-v3.1' if REVIEW == 'imreview-v3' else REVIEW
+
+
 def skill_folder(name):
+    if name == 'imreview-v3':
+        return V31
     if DEST.is_dir():
         return DEST / name
     return Path(os.getenv('CODEX_HOME') or Path.home()/'.codex') / 'skills' / name
@@ -47,5 +83,10 @@ def install():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--imreview-v31', action='store_true')
+    args = parser.parse_args()
     install()
-    print('Review skills OK', LOCK['commit'])
+    if args.imreview_v31:
+        install_v31()
+    print('Review skills OK', LOCK['commit'], 'imreview-v3.1' if V31.is_dir() else REVIEW)

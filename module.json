@@ -4,7 +4,9 @@
   "required": [
     "findings",
     "contracts",
-    "gap"
+    "gap",
+    "missing_diffs",
+    "documentation_checks"
   ],
   "properties": {
     "findings": {
@@ -126,6 +128,25 @@
     },
     "gap": {
       "type": "string"
+    },
+    "missing_diffs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "documentation_checks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "build",
+          "render",
+          "scan",
+          "links",
+          "ci"
+        ]
+      }
     }
   }
 }

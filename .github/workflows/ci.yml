@@ -32,7 +32,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-ci.txt
       - name: Install pinned dependencies
-        run: "python3 -m pip install --only-binary=:all: -r requirements.txt"
+        run: "python3 -m pip install --only-binary=:all: -r requirements-ci.txt"
       - name: Verify review rules and run regression tests
+        env:
+          REQUIRE_COVERAGE: "1"
         run: sh scripts/ci.sh

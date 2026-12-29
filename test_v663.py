@@ -1,5 +1,6 @@
 """Offline budget and thread regression through the normal review and CLI paths."""
 
+from regression_fixtures import module_reply
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,7 +41,7 @@ class Budget(TestCase):
                 answer = dict(operators=[], topics=[], uncertain=False)
                 used = 66214
             elif schema == "module.json":
-                answer = dict(findings=[], gap="", contracts="")
+                answer = module_reply()
                 used = 55000
             elif schema == "schema.json":
                 self.assertIn("R1-7", kw["input"])
@@ -103,7 +104,7 @@ class Budget(TestCase):
 
         def invoke(prompt, *args):
             prompts.append(prompt)
-            return dict(findings=[], contracts="", gap="")
+            return module_reply()
 
         packet = dict(
             verification_facts=[["a", "syntax", True], dict(request=dict(path="b"))]

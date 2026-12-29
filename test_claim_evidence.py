@@ -38,7 +38,8 @@ class Evidence(unittest.TestCase):
             100000,
             200000,
         ):
-            self.assertEqual(self.head("中" * n)["body"], "中" * n)
+            with self.subTest(length=n):
+                self.assertEqual(self.head("中" * n)["body"], "中" * n)
 
     def test_markdown(self):
         tail = "## Operator Trace\n| op | ms |\n|--|--|\n| BroadcastTo | 79.973 |\n"
@@ -214,7 +215,9 @@ class Evidence(unittest.TestCase):
             if schema == "evidence_batch.json":
                 self.assertEqual(packet["offset"], sum(map(len, seen)))
                 seen.append(packet["text"])
-                return dict(status="evidence", summary="实验记录", quotes=["数数数数数数数数"])
+                return dict(
+                    status="evidence", summary="实验记录", quotes=["数数数数数数数数"]
+                )
             meta = packet["pr"]["snapshot"]
             self.assertEqual(meta["reviewed_chars"], len(body))
             self.assertEqual(len(meta["evidence_batches"]), len(seen))
@@ -254,7 +257,11 @@ class Evidence(unittest.TestCase):
             {},
         ):
             packet = dict(snapshot=self.head("x" * 210000))
-            invoke = Mock(side_effect=[r])
+            invoke = (
+                Mock(side_effect=r)
+                if isinstance(r, Exception)
+                else Mock(return_value=r)
+            )
             claims.prepare(packet, "", {}, options(), None, invoke, "auto")
             self.assertTrue(packet["snapshot"]["body_truncated"])
             self.assertEqual(packet["snapshot"]["reviewed_chars"], 0)
@@ -265,7 +272,7 @@ class Evidence(unittest.TestCase):
         invoke = Mock(
             side_effect=[
                 dict(status="evidence", summary="test", quotes=["xxxxxxxx"]),
-                TimeoutError(),
+                *[TimeoutError() for _ in range(5)],
             ]
         )
         claims.prepare(packet, "", {}, options(), None, invoke, "auto")

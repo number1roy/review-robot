@@ -49,7 +49,12 @@ def expected_comment(case):
                 for i, v in enumerate(case["history"], 1)
             )
         )
-    return "\n\n".join([*blocks, "**需人工确认**"])
+    verdict = (
+        "建议暂缓合入"
+        if case["expect"]
+        else ("需人工确认" if score is None else "建议合入")
+    )
+    return "\n\n".join([*blocks, f"**{verdict}**"])
 
 
 def replay(case):

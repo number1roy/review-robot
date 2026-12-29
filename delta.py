@@ -95,7 +95,7 @@ def stats(data):
 
 
 def render(data,answer,memory):
-    import inline
+    import inline, adjudication
     texts,plan=inline.prepare(data['files'],answer['findings'])
     actual={f['path']:inline.additions(f['diff']) for f in data['full_files']}
     plan=[x for x in plan if actual.get(x['path'],{}).get(x['line'])==x['code']]
@@ -106,6 +106,7 @@ def render(data,answer,memory):
     checks=[c for c in answer['followup'] if c['id'] in selected]
     note=memory.record(data,dict(answer,findings=texts,followup=checks),None,[],answer['partial'])
     memory.result['open'].update(unrelated)
+    adjudication.decide(answer['findings'],memory.result,old,True)
     memory.result['untouched']=list(unrelated)
     memory.result['score']=old.get('score')
     memory.result['weights']=old.get('weights',[])

@@ -91,7 +91,8 @@ class Delivery(TestCase):
         self.assertIn('建议：change call',self.repo.post_inline.call_args.args[4])
         report=self.repo.post.call_args.args[1]
         self.assertTrue(report.startswith('| 五维评分 |'))
-        self.assertIn('建议修改后复检',report)
+        self.assertIn('建议暂缓合入',report)  # P1 overrides the proposed verdict.
+        self.assertNotIn('建议修改后复检',report)
         for field in ('检视覆盖','wrong call','kernel.py:3','bad input','change call','imreview','Direct','已读','扣分原因'):
             self.assertNotIn(field,report)
 

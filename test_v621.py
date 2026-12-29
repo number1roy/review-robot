@@ -30,7 +30,7 @@ def check(key, status):
 
 
 class Regression(TestCase):
-    def setUp(self):
+    def new_review(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.t = Twin(Path(folder.name) / "test.sqlite", "bot", True)
@@ -42,6 +42,8 @@ class Regression(TestCase):
             self.sent.append(l) or dict(id=len(self.sent))
         )
         self.calls = []
+
+    setUp = new_review
 
     def send(
         self, cmd, fs=(), refs=(), checks=(), follow=(), partial=False, status="done"

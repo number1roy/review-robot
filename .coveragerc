@@ -1,0 +1,13 @@
+[run]
+branch = True
+source = .
+omit =
+    */test_*.py
+    */regression_fixtures.py
+    */scripts/*
+    */smoke*.py
+    */demo.py
+    */evaluate.py
+    */.venv/*
+    */.review-skills/*
+    */.regression-snapshots/*

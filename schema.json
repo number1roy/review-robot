@@ -9,7 +9,8 @@
     "followup",
     "recommendation",
     "coverage",
-    "gap_checks"
+    "gap_checks",
+    "claims"
   ],
   "properties": {
     "findings": {
@@ -341,6 +342,75 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "method",
+          "gap",
+          "source",
+          "quote",
+          "in_scope",
+          "kind",
+          "version",
+          "status"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "gap": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "in_scope": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "docs",
+              "feature",
+              "fix",
+              "performance",
+              "numeric",
+              "refactor",
+              "other"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "enum": [
+              "current",
+              "historical",
+              "unknown"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "bounded",
+              "material",
+              "absent",
+              "contradicted",
+              "unknown"
+            ]
           }
         }
       }

@@ -1,3 +1,4 @@
+from regression_fixtures import module_reply
 import json
 from unittest import TestCase
 from unittest.mock import patch
@@ -67,9 +68,8 @@ class Delivery(TestCase):
                     json.loads(prompt.splitlines()[-1])["files"][0]["path"]
                     == "kernel.py"
                 )
-                return dict(
+                return module_reply(
                     findings=[high] if own and high and not supplement else [],
-                    contracts="",
                     gap=gap if own else "",
                 )
             if schema == "verify.json":
@@ -199,7 +199,7 @@ class Boundaries(TestCase):
 
         def run(cmd, **kwargs):
             Path(cmd[cmd.index("-o") + 1]).write_text(
-                json.dumps(dict(findings=[], contracts="", gap=""))
+                json.dumps(module_reply())
             )
             return SimpleNamespace(
                 returncode=0,

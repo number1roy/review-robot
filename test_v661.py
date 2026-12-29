@@ -1,3 +1,4 @@
+from regression_fixtures import module_reply
 import json
 from unittest import TestCase
 from unittest.mock import patch
@@ -40,9 +41,8 @@ class Synthesis(TestCase):
                     json.loads(prompt.splitlines()[-1])["files"][0]["path"]
                     == "kernel.py"
                 )
-                return dict(
+                return module_reply(
                     findings=[high] if own and high else [],
-                    contracts="",
                     gap=gap if own else "",
                 )
             if schema == "verify.json":
@@ -221,13 +221,20 @@ re.compile(r"[")
         self.assertEqual(row["result"], "inconclusive")
 
     def test_min_budget(self):
-        d = snapshot({"a.py": "def f(x): pass\nf()"})
-        e = Engine(d, dict(options(), max_verifications_per_review=1))
-        e.preflight()
-        row = e.run(
-            "N1", dict(path="a.py", validator="python", op="arity", symbol="f", line=2)
-        )
-        self.assertEqual(row["result"], "confirmed")
+        for budget in (1, 2):
+            with self.subTest(budget=budget):
+                d = snapshot({"a.py": "def f(x): pass\nf()"})
+                e = Engine(d, dict(options(), max_verifications_per_review=budget))
+                e.preflight()
+                if budget == 2:
+                    self.assertEqual(len(e.records), 1)
+                row = e.run(
+                    "N1",
+                    dict(
+                        path="a.py", validator="python", op="arity", symbol="f", line=2
+                    ),
+                )
+                self.assertEqual(row["result"], "confirmed")
 
     def test_time_reserve(self):
         e = Engine(snapshot({"x.py": "pass"}), dict(options(), total_timeout=2))
@@ -236,19 +243,6 @@ re.compile(r"[")
         ) as worker:
             e.preflight()
             self.assertLessEqual(worker.call_args.args[1], 1)
-
-    def test_budget_two(self):
-        d = snapshot({"a.py": "def f(x): pass\nf()"})
-        e = Engine(d, dict(options(), max_verifications_per_review=2))
-        e.preflight()
-        self.assertEqual(len(e.records), 1)
-        self.assertEqual(
-            e.run(
-                "N1",
-                dict(path="a.py", validator="python", op="arity", symbol="f", line=2),
-            )["result"],
-            "confirmed",
-        )
 
     def test_broken_body(self):
         render = agent.render

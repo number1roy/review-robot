@@ -18,5 +18,21 @@
     "ascend-op-review/references/evidence.md": "4772f49d2718980a3adac106d972c11c9facb4ad33efdca11208f8a6b464b870",
     "ascend-op-review/references/sources.md": "006f0a215bd6b42b7c7544136ecd739473d52b5153153032b9ada793da51c8b5",
     "ascend-op-review/references/synchronization.md": "b0771b50e805a487456f4b911dc750667cb3d8d65c054739271951d100895ef8"
+  },
+  "imreview-v3.1": {
+    "SKILL.md": "51ec033e018664737ed7fdf897920505da433efc695f55af64e039d5213d41c2",
+    "references/change-checks.md": "f3a3985f3bf3186ed7e29d78bd4ee1c74a40d7658297c4b499743c5601972e47",
+    "references/claim-evidence.md": "fae4c960b347ef99760823f70b9849b92174ed8d86c15b5a7d4c688ceccde649",
+    "references/continuation.md": "14ab6135bf9f4962930e9055aabec8f219dbcf9934159808c4872db7d75ef3d8",
+    "references/direct-protocol.md": "3a8ec0d4e107ff17d509c6106ab803a5522423c97d073f8ea55c9d3b07bb442f",
+    "references/finding-verification.md": "d0f8739df2b89aa3014d7c718a2eb4670e5157b8946a551ceb53792bdbb98020",
+    "references/knowledge-trace.md": "a8fd7cb1ae7b7e961f3b20fc409d05d5f9f4ee143669c7276b219def4cc4c25f",
+    "references/pr-feedback.md": "795c09bae99b780c2768355f0df831d3141aebacb5467554280548c0747d7de8",
+    "references/regression-review.md": "def5bcd6203ec4a98b520670293f0b7062ab0390cecd701f4b26d0524b450526",
+    "references/review-score.md": "d389ddd52f3c171b22893e80c03528911f3fafaecbd094b6fdea6550deff1441",
+    "references/semantic-coverage.md": "dc0fa9d4141ae69270077894fd6803365405e50807ed4b484da09f8d4102bb33",
+    "references/severity-calibration.md": "aa5571c87f262cbc4933de23d51df22693169dc6ee9bf79f30c91c33ab4962af",
+    "references/snapshot-and-safety.md": "bd7db120d10945a2914ecaa92a40facecb8f0e075a0308fb52e27ed8bfa55b2b",
+    "references/test-effectiveness.md": "efb56c68441b3cffe8247e3c03ad07178713fb715b1c9be245d1c9cb889bb37d"
   }
 }

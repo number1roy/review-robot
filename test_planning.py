@@ -1,3 +1,4 @@
+from regression_fixtures import module_reply
 from unittest import TestCase
 from unittest.mock import patch
 import agent, context, planning, review_memory
@@ -64,7 +65,7 @@ class Planning(TestCase):
 
         def invoke(prompt, path, schema):
             if schema == "module.json":
-                return dict(findings=[finding()], contracts="foo", gap="")
+                return module_reply(findings=[finding()], contracts="foo")
             if schema == "verify.json":
                 return dict(checks=[])
             self.assertIn("contracts", prompt)

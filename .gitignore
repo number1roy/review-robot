@@ -13,3 +13,7 @@ v5-stage/
 .venv/
 .DS_Store
 .env.*
+
+.regression-snapshots/
+.coverage
+coverage.json

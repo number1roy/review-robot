@@ -7,6 +7,7 @@ import subprocess
 import re
 import inline
 import planning
+import adjudication
 import efficiency
 from verification.evidence import digest
 
@@ -82,12 +83,13 @@ def grade(answer, refs, checks, blocked, known=None):
             decision = known.get(decision[7:], "")
         return decision in {"insufficient", "unverified_path", "unverified"}
 
-    for row in answer.get("ratings", []):
+    for index, row in enumerate(answer.get("ratings", [])):
         if row["value"] not in ("0", "1", "2"):
             row.update(refs=[], details=[])
             continue
         keys = row.get("refs", [])
         valid = []
+        active = []
         distinct = set()
         for key in keys:
             ident = refs.get(
@@ -97,8 +99,10 @@ def grade(answer, refs, checks, blocked, known=None):
                 else None,
             )
             distinct.add(ident or key)
-            if ident and ident not in used and ident not in valid:
-                valid.append(ident)
+            if ident and ident not in active:
+                active.append(ident)
+                if ident not in used:
+                    valid.append(ident)
 
         if any(
             key.startswith("S")
@@ -113,6 +117,11 @@ def grade(answer, refs, checks, blocked, known=None):
             row.update(
                 value="unknown", evidence="关联问题尚未核实", details=[], refs=[]
             )
+        elif index == 3 and distinct & used:
+            # Keep shared links until the verified deduction has an owner.
+            row["refs"] = active
+            used.update(active)
+            answer["_shared_claim"] = True
         elif keys and not valid:
             row.update(value="3", evidence="", details=[], refs=[])
         elif not row.get("evidence", "").strip() or (
@@ -229,6 +238,40 @@ def apply(
                 for line in inline.additions(hunk):
                     hunks[file["path"], line] = stamp
     previous_roots = previous.get("roots", {})
+    adjustments = {}
+    meta = data.get("snapshot", {})
+    language_task = re.search(
+        r"(?i)语法|英文(?:文档|资料|质量)|grammar|proofread|English (?:docs|documentation)",
+        meta.get("title", ""),
+    )
+    for i, f in enumerate(findings, 1):
+        if (
+            not f.get("introduced_by_pr")
+            or f.get("side") != "new"
+            or not f.get("code", "").strip()
+            or index.get(f["path"], {}).get(f["line"], "").strip() != f["code"].strip()
+        ):
+            continue
+        if (
+            f["category"] == "example_coverage"
+            and "examples" in Path(f["path"]).parts
+            and f["severity"] == "P2"
+        ):
+            adjustments[candidate_id(i)] = "example_coverage:P2->P3"
+            f["severity"] = "P3"
+        if (
+            language_task
+            and f["category"] == "grammar"
+            and f["path"].lower().endswith((".md", ".rst"))
+            and f.get("value") == "low"
+            and f["severity"] == "P3"
+            and f.get("impact")
+            and f.get("trigger")
+            and f.get("fix", "").strip()
+            and f["fix"].strip() != f["code"].strip()
+        ):
+            adjustments[candidate_id(i)] = "grammar:low->medium"
+            f["value"] = "medium"
     for i, f in sorted(enumerate(findings, 1), key=lambda pair: pair[1]["severity"]):
         key = candidate_id(i)
         reason = filter_reason(f, opts, paths)
@@ -290,7 +333,11 @@ def apply(
             "issue", ""
         )
         if (
-            re.search(r"\bP[01]\b", prior_text)
+            (
+                match in old
+                and previous.get("risks", {}).get(match) != adjudication.risk(f)
+            )
+            or re.search(r"\bP[01]\b", prior_text)
             or f["severity"] in opts["verify_severities"]
             or f["severity"] in ("P0", "P1")
             or f["design_conflict"]
@@ -302,7 +349,9 @@ def apply(
         ):
             challenge[key] = f
     verdicts = {}
-    failure = "独立复核缺少有效证据" if opts["independent_verification"] else "独立复核未启用"
+    failure = (
+        "独立复核缺少有效证据" if opts["independent_verification"] else "独立复核未启用"
+    )
     if opts["independent_verification"] and challenge:
         import agent
 
@@ -316,7 +365,11 @@ def apply(
                 raise
             except efficiency.BudgetExceeded:
                 reason = (agent.usage.get() or {}).get("budget_reason")
-                failure = "独立复核调用次数已用尽" if reason == "calls" else "独立复核 Token 预算已用尽"
+                failure = (
+                    "独立复核调用次数已用尽"
+                    if reason == "calls"
+                    else "独立复核 Token 预算已用尽"
+                )
                 break
             except (
                 ValueError,
@@ -326,8 +379,11 @@ def apply(
                 TimeoutError,
                 subprocess.TimeoutExpired,
             ) as exc:
-                failure = ("独立复核超时" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
-                           else "独立复核执行异常")
+                failure = (
+                    "独立复核超时"
+                    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
+                    else "独立复核执行异常"
+                )
                 # Preserve the main pass only when the overall task still has time.
                 agent.remaining(1)
                 break
@@ -335,9 +391,19 @@ def apply(
         if key in challenge:
             initial = history.get(key)
             c = verdicts.get(key, dict(id=key, status="unknown", evidence=failure))
-            if (c["status"] == "unknown" and initial and initial["status"] != "unknown"
-                    and initial["evidence"].strip() and not conflict(initial)):
-                c = dict(c, initial=dict(status=initial["status"], evidence=initial["evidence"]))
+            if (
+                c["status"] == "unknown"
+                and initial
+                and initial["status"] != "unknown"
+                and initial["evidence"].strip()
+                and not conflict(initial)
+            ):
+                c = dict(
+                    c,
+                    initial=dict(
+                        status=initial["status"], evidence=initial["evidence"]
+                    ),
+                )
             history[key] = c
         c = history.setdefault(
             key, dict(id=key, status="unknown", evidence="缺少复核证据")
@@ -358,6 +424,7 @@ def apply(
     display = {}
     signatures = {}
     matched = {}
+    reassessed = {}
     aliases = {}
     archived = previous.get("archive", {})
     regressions = {}
@@ -403,6 +470,15 @@ def apply(
                 and not (conflict_local and local == "confirmed")
                 else "unverified"
             )
+            if (
+                decisions[key] == "unverified"
+                and match in old
+                and previous.get("risks", {}).get(match) != adjudication.risk(f)
+            ):
+                history[match] = dict(
+                    id=match, status="unknown", evidence="本轮风险等级变化尚未核实"
+                )
+                pending.append("历史问题风险等级待核实")
             if decisions[key] == "unverified" and missing:
                 pending.append(f["path"] + " 缺少必要的本地验证证据")
             elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
@@ -436,6 +512,8 @@ def apply(
                     sig,
                     [f["path"], sig["line"], f["code"].strip(), f["title"].strip()],
                 )
+            if match not in reassessed or f["severity"] < reassessed[match]["severity"]:
+                reassessed[match] = f
             aliases[root] = match
             decisions[key] = "existing:" + match
             refs[key] = match
@@ -501,6 +579,7 @@ def apply(
     answer.update(
         signatures=signatures,
         matched=matched,
+        reassessed=reassessed,
         aliases=aliases,
         findings=kept,
         followup=list(history.values()),
@@ -508,6 +587,7 @@ def apply(
         regressions=regressions,
     )
     data["_quality"] = dict(
+        adjustments=adjustments,
         gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},
         decisions=decisions if opts["record_suppressed_findings"] else {},
         counts=dict(Counter(s.split(":")[0] for s in decisions.values())),

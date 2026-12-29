@@ -43,14 +43,13 @@ class Consistency(TestCase):
         self.assertEqual(list(self.history["open"]), ["R1-1"])
         self.assertEqual(self.report["rows"][1]["refs"], ["R1-1"])
 
-    def test_fresh(self):
-        self.repeat("review fresh")
-
     def test_repeat_partial(self):
-        self.repeat("review")
-
-    def test_recheck(self):
-        self.repeat("recheck")
+        for cmd in ("review fresh", "review", "recheck"):
+            with self.subTest(cmd=cmd):
+                # Each command starts from the same partial baseline in its own DB.
+                if cmd != "review fresh":
+                    fixtures.Regression.new_review(self)
+                self.repeat(cmd)
 
     def test_legacy_text(self):
         self.send("review", [F], ["N1"])

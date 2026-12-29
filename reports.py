@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from rules import skill_folder
+from rules import REVIEW, skill_folder
 
 ROOT=Path(__file__).resolve().parent
 
@@ -24,15 +24,15 @@ def fingerprint(kind,head,meta):
         fields.extend(['ci','mergeable','related_hash','policy_hash','merge_base'])
     digest=hashlib.sha256(json.dumps([kind,head,{k:meta.get(k) for k in fields}],
                                       sort_keys=True).encode())
-    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'claim_evidence.py',ROOT/'claim.json',ROOT/'evidence_batch.json',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
+    paths=[ROOT/'agent.py',ROOT/'reports.py',ROOT/'platforms.py',ROOT/'claim_evidence.py',ROOT/'claim.json',ROOT/'claim_proof.json',ROOT/'evidence_batch.json',ROOT/'planning.py',ROOT/'module.json',ROOT/'efficiency.py']
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
-        for skill in ('imreview-v2','ascend-op-review'):
+        for skill in (REVIEW,'ascend-op-review'):
             d=skill_folder(skill)
             for file in sorted(d.rglob('*.md')):
                 digest.update(str(file.relative_to(d)).encode()+file.read_bytes())
@@ -126,6 +126,12 @@ def score(db,key,n,report,fp):
         block=[f"**{label}"+(f"（扣 {lost} 分）" if lost!='—' else '（待核实）')+'**']
         for j,detail in enumerate(row['details'],1):
             block.append(f'- E{i}-{j} · {detail}')
+        for source in report.get("assessment",{}).get("claims",[]):
+            if source["id"] in row.get("claims",[]):
+                name=source["source"]
+                label="PR 正文" if name=="PR" else name
+                if label and not re.search(r"[\r\n`<>]|https?://",label,re.I):
+                    block.append(f"- {source['id']} · `{label}` · 字符偏移 {source['offset']}")
         for ref in row['refs']:
             temporary=report['prefix'] and ref.startswith(report['prefix'])
             origin=report.get('origins',{}).get(ref)

@@ -1,3 +1,4 @@
+from regression_fixtures import assert_help
 import json
 import subprocess
 from pathlib import Path
@@ -71,9 +72,8 @@ class Commands(TestCase):
         return delta.baseline(self.t.db,self.repo.key,1)
 
     def test_help(self):
-        text=self.send('help')
+        assert_help(self,self.send('help'),'bot')
         for cmd in ('score','summary','incremental','recheck','review'):
-            self.assertIn('@bot '+cmd,text)
             self.assertEqual(command('bot','@bot '+cmd.upper()),cmd)
         self.assertIsNone(command('bot','@bot score extra'))
         self.assertFalse(self.calls)
@@ -96,6 +96,16 @@ class Commands(TestCase):
         self.assertIn('wrong call may break',report)
         self.assertEqual(self.calls,['route.json','schema.json'])
         self.repo.post_inline.assert_called_once()
+
+    def test_assessment_persisted(self):
+        self.send('review')
+        raw,report,record=self.t.db.execute("SELECT m.data,t.artifact,t.review_json FROM telemetry m JOIN tasks t USING(repo,task_id)").fetchone()
+        assessment=json.loads(raw)["assessment"]
+        self.assertEqual(assessment,json.loads(report)["assessment"])
+        self.assertEqual(assessment["links"][0]["refs"],["R1-1"])
+        self.assertEqual(assessment["verdict"],"建议暂缓合入")
+        self.assertEqual(assessment["snapshot"],json.loads(record)["assessment"]["snapshot"])
+        self.assertEqual(json.loads(record)["risks"]["R1-1"][0],"P1")
 
     def test_score_only(self):
         text=self.send('score')

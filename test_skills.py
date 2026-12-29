@@ -35,7 +35,11 @@ class Rules(TestCase):
         with patch('agent.invoke',fake),patch('agent.skill',wraps=agent.skill) as loader:
             agent.review(data)
             self.assertEqual([c.args[0] for c in loader.call_args_list],
-                             ['imreview-v2']+(['ascend-op-review'] if ids else []))
+                             [agent.REVIEW]+(['ascend-op-review'] if ids else []))
+            if agent.REVIEW == 'imreview-v3':
+                self.assertIn('Revision 3.1.',prompts[-1])
+                for ref in ('change-checks','test-effectiveness','regression-review','severity-calibration'):
+                    self.assertIn('references/'+ref+'.md',prompts[-1])
             if ids:
                 self.assertEqual(loader.call_args.args[1],['contracts','dsl','synchronization'])
                 self.assertIn('references/contracts.md',prompts[-1])

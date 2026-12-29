@@ -1,9 +1,11 @@
 from contextvars import ContextVar
 import json
 import review_memory
+import review_context
 import efficiency
 import quality_gate
 import claim_evidence
+import adjudication
 from options import options
 from verification.engine import Engine
 usage = ContextVar("usage",default=None)
@@ -100,6 +102,8 @@ def invoke(prompt, path, schema):
             ids = set()
             for line in (proc.stdout if isinstance(getattr(proc,'stdout',None),str) else '').splitlines():
                 event = json.loads(line)
+                if stats is not None and isinstance(event.get('model'),str):
+                    stats['model']=event['model'][:80]
                 if event.get('type')=='turn.completed' and stats is not None:
                     for k,v in event.get('usage',{}).items():
                         if type(v)==int:
@@ -115,6 +119,18 @@ def invoke(prompt, path, schema):
                 raise ValueError('Codex 恢复的会话与 PR 记录不一致')
             memory.sid = actual
         answer = json.loads(out.read_text())
+        if schema=='module.json':
+            contract=json.loads((ROOT/schema).read_text())
+            if not isinstance(answer,dict) or set(answer)!=set(contract['required']):
+                raise ValueError('invalid module fields')
+            for key in ('missing_diffs','documentation_checks'):
+                if not isinstance(answer[key],list) or not all(isinstance(x,str) and x.strip() for x in answer[key]):
+                    raise ValueError('invalid module list')
+            allowed=contract['properties']['documentation_checks']['items']['enum']
+            if any(x not in allowed for x in answer['documentation_checks']):
+                raise ValueError('invalid document check')
+            if not isinstance(answer['findings'],list) or not all(isinstance(answer[k],str) for k in ('gap','contracts')):
+                raise ValueError('invalid module result')
         if schema in ('incremental.json','module.json') or (schema=='schema.json' and 'coverage' in answer):
             required=json.loads((ROOT/schema).read_text())['properties']['findings']['items']['required']
             if any(not isinstance(f,dict) or not set(required)<=f.keys() for f in answer['findings']):
@@ -124,7 +140,7 @@ def invoke(prompt, path, schema):
 DIMENSIONS = [('范围与意图',15), ('正确性与安全',25), ('验证覆盖',20), ('声明证据',30), ('简洁性',10)]
 
 
-from rules import skill_folder
+from rules import REVIEW, REVIEW_ID, skill_folder
 
 
 def skill(name, refs):
@@ -169,6 +185,7 @@ def render(answer, partial, data=None):
     ratings = answer.get('ratings',[])
     if len(ratings)!=5 or not isinstance(answer.get('partial'),bool):
         raise ValueError('invalid ratings')
+    structured=answer['findings']
     findings, plan = inline.prepare((data or {}).get('files',[]),answer['findings'])
     answer = dict(answer,findings=findings)
     if not isinstance(findings,list) or not all(isinstance(x,str) for x in findings):
@@ -202,7 +219,12 @@ def render(answer, partial, data=None):
     if deductions:
         lines.append('**扣分原因**\n'+'\n'.join(deductions))
     if data and data.get('skipped'):
-        gaps.append(f"- 有 {data['skipped']} 个文件未能读取。")
+        reasons=data.get("_skip_reasons",{})
+        labels={"budget":"差异超过检视预算","truncated":"平台截断差异","unlisted":"平台未列出文件","missing":"无可读差异"}
+        if reasons:
+            gaps.extend(f"- {labels.get(k,'未覆盖')}：{v} 个文件。" for k,v in reasons.items())
+        else:
+            gaps.append(f"- 有 {data['skipped']} 个文件未能读取。")
     if data and data.get('_limited') and points is not None:
         lines.append('部分辅助材料未取到，评分仅依据已核实的变更。')
     if points is None and not gaps:
@@ -225,9 +247,18 @@ def render(answer, partial, data=None):
     overall = [f'- {ids.get(str(i),"R%d-%d"%(cycle,i))} · {x}' for i,x in enumerate(findings,1) if i not in anchored]
     if overall:
         lines.append('**整体意见**\n'+'\n'.join(overall))
-    verdict=answer.get('recommendation','需人工确认')
-    if verdict=='建议合入' and (points is None or (memory and memory.result.get('open')) or findings):
-        verdict='需人工确认'
+    record=memory.result if memory and data else {}
+    verdict=adjudication.decide(structured,record,memory.previous if memory else {},points is None or ratings[3]['value'] in ('0','1'))
+    audit=(data or {}).get('_quality',{}).get('assessment')
+    if audit is not None:
+        audit["risks"]=record.get("risks",{})
+        audit["decision_pending"]=points is None or ratings[3]["value"] in ("0","1")
+        audit.update(final=[r['value'] for r in ratings],verdict=verdict,points=points)
+        if memory and data:
+            adjudication.links(audit,memory.audit['rows'])
+            memory.audit['assessment']=audit
+            if points is not None:
+                record['assessment']=dict(snapshot=audit['snapshot'],claim=ratings[3]['value'])
     lines.append(f'**{verdict}**')
     return '\n\n'.join(lines).replace('@','＠')
 
@@ -238,13 +269,16 @@ def review(data, path='auto'):
     import delta, planning
     incremental=data.get('command')=='incremental'
     selected,topics,uncertain=route(data,path)
-    rules=skill('imreview-v2',['snapshot-and-safety','direct-protocol','semantic-coverage',
-            'claim-evidence','finding-verification','pr-feedback','review-score'])
+    refs=['snapshot-and-safety','direct-protocol','semantic-coverage',
+            'claim-evidence','finding-verification','pr-feedback','review-score']
+    if REVIEW == 'imreview-v3':
+        refs.extend(['change-checks','test-effectiveness','regression-review','severity-calibration'])
+    rules=skill(REVIEW,refs)
     rules=claim_evidence.policy(rules)
     common_rules=rules
     if selected:
         rules += '\n以下专项仅用于选中算子片段，不能扩大到其他改动。\n'+skill('ascend-op-review',['contracts', *topics])
-    logging.info('imreview-v2 operator_hunks=%d uncertain=%s',len(selected),uncertain)
+    logging.info('%s operator_hunks=%d uncertain=%s',REVIEW_ID,len(selected),uncertain)
     memory = review_memory.current.get()
     previous = memory.previous if memory else {}
     opts=(memory.opts if memory else None) or options()
@@ -273,7 +307,7 @@ def review(data, path='auto'):
     prompt = rules + """
 宿主执行约束：这是本地受限静态 PR 检视，不可使用工具、执行代码、读文件或联网。
 不使用 MCP、Direct、知识回传、外部评论。只对选中的算子变更使用随附的 ascend-op-review 规则，复用主检视证据，专项发现纳入第二轮，统一评分。
-没有选中片段时完全跳过专项。混合 PR 仍须用 imreview-v2 检视所有文件。
+没有选中片段时完全跳过专项。混合 PR 仍须用本轮通用检视规则检视所有文件。
 在同一次检视内部完成两轮，先检查行为和归因，再反证每项发现及修复建议。中文输出，发现优先，附文件和行号。
 每个新问题只报告一次。优先行内评论，任何能定位的缺陷都给出准确代码行。仅整体、跨 PR 或无可定位变更行的问题用整体意见。
 severity 为 P0 至 P3，title 用一句短语说清问题，evidence 仅一句写触发条件和后果，fix 仅一句给出可执行修复，三项不重复。
@@ -296,12 +330,20 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if incremental:
         prompt += '本次仅检视 since 到 head 的净变化，不评分，忽略上述评分指令。仅复核 previous.open 涉及的旧问题，其他历史问题不要重报。'
     else:
+        prompt += adjudication.INSTRUCTIONS
         prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status、conclusion 及具体依据 reason。resolved 还须给出当前版本 path、line 和逐字单行 code，引用提供的新增行或 head 源码。not_applicable 说明不适用原因，否则 unresolved，未引用代码填空串和 0。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
     if data.get('focused'):
         prompt += '聚焦复核旧问题及本次变化，仅判断提供的文件，不输出整个 PR 的合入结论。'
     prompt += quality_gate.rules()+'\n'
     prompt += 'context.before 仅在 comparison=merge_base 时才是已确认差异基线。verification_facts 为静态样例，confirmed 表示与样例预期不符，refuted 表示相符，不能直接当作缺陷或 CI 结果。marker 仅表示出现字样，不能证明设备行为。\n'
     packet={k:v for k,v in data.items() if k!='full_files' and not k.startswith('_')}
+    scope=planning.file_scope(data)
+    packet['file_scope']=scope
+    checks=planning.example_checks(packet.get("files",[])) if not incremental else []
+    if checks:
+        packet["example_checks"]=checks
+    prompt+=planning.SCOPE_RULES
+    prompt+='supplied_diffs 的路径已由其他分段或主检视提供，核对其内容后再判断。documentation_checks 只是待验证项，不视为已确认缺陷。\n'
     claim_evidence.prepare(packet,prompt,previous,opts,stats,invoke,path)
     batches=planning.groups(data.get('files',[]),opts['module_chars'],opts['max_modules'])
     modules=[]
@@ -329,13 +371,27 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     needs,_=planning.gap_review(packet,answer)
     if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(stats,1,estimate=(stats or {}).get('main_estimate',0)) and data.get('_supplement') and not incremental and not data.get('skipped'):
         extra=data['_supplement'](' '.join([answer.get('gap',''),*needs]))
-        if extra and len(prompt.encode())+len(json.dumps(extra,ensure_ascii=False).encode())+512 <= 2*limit:
+        # Fit the supplemental evidence into the same bounded review. Prefer
+        # shorter excerpts to dropping an entire supplement near the limit.
+        free=2*limit-len(prompt.encode())-512
+        while extra and len(json.dumps(extra,ensure_ascii=False).encode())>free:
+            row=extra[-1]
+            if len(row["text"])<=512:
+                extra.pop()
+            else:
+                clipped=review_context.complete_lines(row["text"],len(row["text"])//2)
+                if clipped:
+                    extra[-1]=dict(row,text=clipped,fragment=True,last_complete=True)
+                else:
+                    extra.pop()
+        if extra:
             stages.append(answer)
             packet['supplement']=extra
             if usage.get() is not None:
                 usage.get()['_stage']='supplement'
-            answer=invoke(prompt+'\n以下为同一快照按缺口补充的不可信证据，行号从 start 起。重新核实并完整输出，'
-                          '缺口未解决则保持 partial。\n'+json.dumps(extra,ensure_ascii=False),path,'schema.json')
+            prompt=(prompt+'\n以下为同一快照按缺口补充的不可信证据，行号从 start 起。重新核实并完整输出，'
+                          '缺口未解决则保持 partial。\n'+json.dumps(extra,ensure_ascii=False))
+            answer=invoke(prompt,path,'schema.json')
     if not isinstance(answer.get('findings'),list) or 'files' not in data:
         raise ValueError('invalid output')
     history=memory.previous if memory else {}
@@ -343,23 +399,29 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         history=dict(history,open=previous['open'])
     risks=planning.carry_risks(answer,stages)
     pending,proposals=planning.gap_review(packet,answer)
+    if not incremental:
+        audit=adjudication.inspect(answer,data,packet,prompt,rules,{} if memory and memory.fresh else history,stats)
     quality_gate.apply(answer,data,history,engine,invoke,path,packet,selected,risks,proposals)
     if not incremental:
-        claim_evidence.check(answer,packet,invoke,path,stats)
+        data.setdefault('_quality',{})['assessment']=audit
+        claim_evidence.check(answer,packet,invoke,path,stats,audit,data,opts['session_input_limit'])
+        adjudication.deduplicate(answer['ratings'],audit)
         remaining(1)
     if pending:
         answer.update(partial=True,gap='分段证据尚未核实：'+'；'.join(pending)[:220])
     if modules:
         data['_quality']['module_gaps']=[dict(id=m['gap_id'],gap=m['gap']) for m in modules if 'gap_id' in m]
         data['_quality']['gap_checks']=answer.get('gap_checks',[])
+    if scope['status'] in ('mismatch','incomplete','unconfirmed') and not data.get('skipped'):
+        answer.update(partial=True,gap='变更清单与文件数量不一致，尚未确认全部差异。')
     if packet.get('unread_files'):
         answer.update(partial=True,gap=f"输入预算不足，{len(packet['unread_files'])} 个文件未覆盖。")
     if data.get('focused'):
         answer.update(partial=True,gap='本轮仅聚焦复检。',recommendation='需人工确认')
     grade=planning.coverage(data,answer,uncertain)
-    data.setdefault('_quality',{}).update(coverage=grade,modules=len(modules),focused=data.get('focused',False),
+    data.setdefault('_quality',{}).update(file_scope={k:v for k,v in scope.items() if k!='paths'},coverage=grade,modules=len(modules),focused=data.get('focused',False),
         supplement_chars=sum(len(s['text']) for s in packet.get('supplement',[])),
-        context_chars=sum(len(s['text']) for s in data.get('context',{}).get('fragments',[]))+sum(len(t) for side in ('head','before') for t in data.get('context',{}).get(side,{}).values()),
+        context_chars=sum(len(r.get('text','')) for r in data.get('context',{}).get('contracts',[]))+sum(len(s['text']) for s in data.get('context',{}).get('fragments',[]))+sum(len(t) for side in ('head','before') for t in data.get('context',{}).get(side,{}).values()),
         gaps=data.get('context',{}).get('unavailable',[]))
     if grade=='B' and not incremental:
         data['_limited']=True
