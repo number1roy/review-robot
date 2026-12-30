@@ -14,6 +14,20 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("source_budget.py", "elif isinstance(node, ast.arg):", "elif False:",
+     "test_post657.Evidence.test_shadowing"),
+    ("context.py", 'if current and current == load(prior, meta["merge_base"]):', 'if current:',
+     "test_post658.Large.test_verified_rename"),
+    ("quality_gate.py", 'or chain == "cross_file" and len(paths) < 2', 'or False',
+     "test_post659.Chain.test_upstream"),
+    ("quality_gate.py", 'and False in states:', 'and states:',
+     "test_post6510.History.test_original_compensation"),
+    ("inline.py", 'r.get("path") == path and r.get("line") == line', 'r.get("line") == line',
+     "test_post6511.Anchors.test_resume"),
+    ("claim_evidence.py", 'if value == "0" and re.search(', 'if False and re.search(',
+     "test_post6512.Allocation.test_1247_no_device_results"),
+    ("revisions.py", 'require(stamp == token,', 'require(True,',
+     "test_post6513.Manual.test_preview_replay_audit"),
     (
         "context.py",
         "if not fits():",
@@ -58,8 +72,8 @@ CASES = [
     ),
     (
         "source_budget.py",
-        "aliases[item.asname or item.name]",
-        "aliases[item.name]",
+        "names.setdefault(item.asname or item.name.split",
+        "names.setdefault(item.name.split",
         "test_post656.Coverage.test_1314",
     ),
     (

@@ -76,7 +76,7 @@ def prepare(row, change, summary, comments, files, actor, name, fingerprint):
         require(issue, "未知问题编号")
         closed = status in ("fixed","obsolete","false_positive")
         x = comments[str(patch["comment"])]
-        require(str(x["user"]["id"]) == actor and x["body"].startswith(f"**{name} · {key}**")
+        require(str(x["user"]["id"]) == actor and x["body"].startswith((f"**{name} · {key}**", f"**{name} · {key} · "))
                 and x.get("resolved") is closed, "行内意见归属或解决状态不匹配")
         info = dict(status=status,evidence=reason,head=sha,base=base,comment=str(x["id"]),
                     discussion=x["discussion_id"],content=digest(x["body"]))

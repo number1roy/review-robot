@@ -767,7 +767,6 @@ def check(answer, packet, invoke, path, stats, audit=None, original=None, limit=
         audit["_claim_reasons"] = sorted(adjudication.reasons_for(row))
     audit["review"] = reason
     # Build a blind request from the original documents, independent of segmentation.
-    src = original or packet
     facts = src.get("context", {})
     docs = [r for r in facts.get("related", []) if r.get("required", True)]
     import planning

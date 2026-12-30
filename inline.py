@@ -56,6 +56,23 @@ def semantic_anchor(index, finding, verdict):
     role = verdict.get("anchor_role")
     line = verdict.get("anchor_line")
     added = index.get(path, {})
+    # A digest of test scripts cannot identify the binary under test. Prefer
+    # the cited artifact selection in the same block, never an adjacent guess.
+    issue = " ".join(finding.get(k, "") for k in ("title", "trigger", "impact"))
+    if (role in {"omission", "cause", "condition"} and type(line) == int
+            and verdict.get("anchor_reason", "").strip()
+            and re.search(r"续测|断点|resume|checkpoint", issue, re.I)
+            and re.search(r"构建|重编译|build|binary", issue, re.I)
+            and re.search(r"glob\(['\"]\*\.py['\"]\)|hash_scripts\(", added.get(line, ""))):
+        targets = {n for r in verdict.get("citations", []) for n in [r.get("line")]
+                   if type(n) == int and abs(n-line) <= 12 and r.get("path") == path
+                   and added.get(n) and r.get("code", "").strip() == added[n]
+                   and re.search(r"\b(?:ASCEND_CUSTOM_OPP_PATH|OPP_PATH|plugin_path|binary_path)\b",
+                                 added[n], re.I)}
+        line = next(iter(targets)) if len(targets) == 1 else 0
+        role = "condition"
+        verdict["anchor_reason"] = ("已引用的构建产物路径决定加载位置，脚本摘要不能识别构建"
+                                    if line else "缺少唯一的构建产物定位依据")
     if (role in {"cause", "condition", "omission", "effect"}
             and verdict.get("anchor_reason", "").strip() and type(line) == int
             and added.get(line) and any(

@@ -41,6 +41,47 @@ def filter_reason(f, opts, paths):
         return "insufficient"
 
 
+def verification_packet(data, packet, items, limit):
+    """Rehydrate module-only evidence for challenges within the remaining budget."""
+    if not packet.get("module_only"):
+        return packet
+    selected = {v.get("path") for v in items.values()}
+    selected.update(v["original_anchor"][0] for v in items.values() if v.get("original_anchor"))
+    selected.update(p for v in items.values() for p in v.get("test_candidates", []))
+    selected.update(r["path"] for m in packet.get("modules", []) for r in m.get("findings", []))
+    ctx = dict(packet.get("context", {}), head={}, before={}, fragments=[])
+    out = dict(packet, context=ctx, files=[], modules=[
+        {k:v for k,v in m.items() if k not in ("findings", "paths")} for m in packet["modules"]])
+    out.pop("module_only")
+    out["omitted_for_verification"] = [f["path"] for f in data["files"]]
+    left = limit - len(json.dumps(out, ensure_ascii=False).encode())
+    groups = {}
+    for r in data["context"].get("fragments", []):
+        groups.setdefault(r["path"], []).append(r)
+    stages = []
+    for f in data["files"]:
+        p = f["path"]
+        rank = 0 if p in selected else 2 if planning.module(p) in ("framework","operator") else 4
+        stages.append((rank, p, "diff", f))
+        if p in groups:
+            stages.append((rank+1, p, "fragments", groups[p]))
+        elif p in data["context"].get("head", {}) and not f.get("created"):
+            stages.append((rank+1, p, "head", data["context"]["head"][p]))
+    for _, p, kind, value in sorted(stages, key=lambda stage: stage[:2]):
+        cost = len(json.dumps(value, ensure_ascii=False).encode()) + len(p.encode()) + 12
+        if cost > left:
+            continue
+        if kind == "diff":
+            out["files"].append(value)
+            out["omitted_for_verification"].remove(p)
+        elif kind == "fragments":
+            ctx[kind].extend(value)
+        else:
+            ctx[kind][p] = value
+        left -= cost
+    return out
+
+
 def verify(items, packet, records, invoke, path):
     if not items:
         return {}
@@ -467,6 +508,13 @@ def apply(
             and not inline.anchor(index, f)
         ):
             challenge[key] = f
+    if challenge and packet.get("module_only"):
+        import agent
+        usage = agent.usage.get() or {}
+        remaining_tokens = opts["token_budget"] - sum(usage.get(k,0) for k in ("input_tokens","output_tokens"))
+        reserved = len(json.dumps([challenge, engine.records], ensure_ascii=False).encode()) + 5000
+        packet = verification_packet(data, packet, challenge,
+                                     2*min(remaining_tokens,opts["session_input_limit"]) - reserved)
     verdicts = {}
     failure = (
         "独立复核缺少有效证据" if opts["independent_verification"] else "独立复核未启用"

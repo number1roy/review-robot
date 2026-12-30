@@ -17,4 +17,5 @@ chain 使用 direct（单文件直接证明）、cross_file（依赖多个文件
 
 历史复核要区分原始误报、有后续改动的修复、部分修复 partially_fixed 和证据不足。fixed 或 partially_fixed 必须在 citations 引用真正改变行为的新增保护或测试断言。false_positive 引用首轮已经存在的反证。禁止用无关变化、单纯行号移动或新读到旧代码证明修复。缺失测试类意见要追踪新增测试文件、共享造数、参考实现与最终断言，说明移除正确逻辑后哪条断言会失败。测试设计已覆盖时可关闭原测试设计意见，真机是否通过另行核对。
 
+omitted_for_verification 为预算内无法重送的差异，不能因未提供就认定功能不存在。关键材料缺失用 unknown。
 独立选择行内位置。anchor_role 按 cause 引入缺陷行、condition 不完整条件或参数、omission 应补入的位置、effect 直接影响行的顺序选择。缺失校验时优先定位记录了不充分信息的字段或判断，不要标记附近正确且无需改变的语句。anchor_line 必须是同文件本次新增行，并在 citations 中给出该行原文，anchor_reason 说明为何在此修改。无法定位、旧版或与定位无关时用 overall、0 和空理由。

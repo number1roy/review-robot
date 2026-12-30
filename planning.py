@@ -98,6 +98,24 @@ def groups(files, size, count):
     return batches
 
 
+def balance(batches, ctx):
+    """Balance very large batches by bytes including their pinned head evidence."""
+    if len(batches) < 2:
+        return batches
+    sizes = {p: len(t.encode()) for p,t in ctx.get("head", {}).items()}
+    for r in ctx.get("fragments", []):
+        sizes[r["path"]] = sizes.get(r["path"], 0) + len(json.dumps(r, ensure_ascii=False).encode())
+    def cost(f):
+        return sizes.get(f["path"], 0) + len(json.dumps(f,ensure_ascii=False).encode())
+    loads = [0]*(len(batches)-1) + [24000]
+    result = [[] for _ in batches]
+    for f in sorted((f for b in batches for f in b),key=cost,reverse=True):
+        dest = loads.index(min(loads))
+        result[dest].append(f)
+        loads[dest] += cost(f)
+    return [batch for batch in result if batch]
+
+
 def dependencies(paths, index):
     """Rank nearby declarations, callers, guards, tests and bindings for changed units."""
     # Documentation uses explicit links and contracts, never fuzzy source discovery.
@@ -456,9 +474,11 @@ gap 仅列上述事项之外、阻碍判断的关键证据，例如缺少接口�
     return summaries
 
 
-def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=None):
+def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=None, delivered=None):
     """Bound the actual serialized prompt, without mutating the original file list."""
     import efficiency
+
+    compact = False
 
     def encode():
         return prompt + json.dumps(
@@ -468,11 +488,17 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
                 uncertain=uncertain,
                 pr=packet,
             ),
-            ensure_ascii=False,
+            ensure_ascii=False, separators=(",", ":") if compact else None,
         )
 
     text = encode()
     maximum = limit * 2
+    if packet.get("modules") and len(text.encode()) > maximum:
+        compact = True
+        context = packet.get("context", {})
+        if context.get("changed") and context["changed"] == packet.get("file_scope", {}).get("paths"):
+            packet["context"] = {k:v for k,v in context.items() if k != "changed"}
+        text = encode()
     if len(text.encode()) > maximum and packet.get("context"):
         ctx = dict(packet["context"])
         packet["context"] = ctx
@@ -495,6 +521,22 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
         diffs = {f["path"]: f["diff"] for f in packet.get("files", [])}
         # Previously reviewed units can leave the main packet first.
         reviewed = {p for m in packet.get("modules", []) for p in m["paths"]}
+        if reviewed and delivered is not None and len(text.encode()) > maximum:
+            # Remove only evidence that actually reached another pass.
+            ctx["head"] = {p:t for p,t in ctx.get("head", {}).items() if p not in delivered}
+            ctx["fragments"] = [r for r in ctx.get("fragments", []) if r["path"] not in delivered]
+            text = encode()
+            if len(text.encode()) > maximum:
+                packet["files"] = list(packet["files"])
+                packet["module_only"], packet["unread_files"] = [], []
+                priority = {r["path"] for m in packet["modules"] for r in m.get("findings", [])}
+                for f in sorted(packet["files"], key=lambda f: (f["path"] in priority, -len(f["diff"]))):
+                    if f["path"] in reviewed:
+                        packet["module_only"].append(f["path"])
+                        packet["files"].remove(f)
+                        text = encode()
+                        if len(text.encode()) <= maximum:
+                            break
         if reviewed and ctx.get("head"):
             ctx["head"] = dict(sorted(ctx["head"].items(), key=lambda item: item[0] in reviewed))
         for key in ("before", "head", "fragments"):
@@ -545,7 +587,7 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
         # Keep unreviewed code in the final pass whenever possible.
         keep = []
         packet["files"] = keep
-        packet["module_only"] = []
+        packet.setdefault("module_only", [])
         packet["unread_files"] = []
 
         def path_size(f):

@@ -48,6 +48,13 @@ class Manual(TestCase):
         self.assertFalse(json.loads(self.row[3])["open"])
         self.assertEqual(reports.cached(self.db,"repo",1,"score","fp")["points"],100)
 
+    def test_withdrawal_marker(self):
+        self.comments["1"]["body"] = "**bot · R1-1 · 已撤回（误报）**"
+        self.assertIn("false_positive", self.prepare()[0])
+        self.comments["1"]["body"] = "**bot · R1-10 · 已撤回**"
+        with self.assertRaises(ValueError):
+            self.prepare()
+
     def test_relocate(self):
         self.change["issues"]["R1-1"].update(status="open",severity="P2",path="kernel.py",
                                              line=4,title="stale build")

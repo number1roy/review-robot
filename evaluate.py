@@ -27,7 +27,7 @@ def expected_comment(case):
 | 范围与意图 | 15% | 3/3 |
 | 正确性与安全 | 25% | {grade} |
 | 验证覆盖 | 20% | 3/3 |
-| 声明证据 | 30% | 3/3 |
+| 声明证据 | 30% | {'待核实' if case.get('skipped') else '3/3'} |
 | 简洁性 | 10% | 3/3 |
 | **综合** | | **{total}** |"""
     ]
@@ -36,7 +36,7 @@ def expected_comment(case):
     if score is None:
         gap = "正确性与安全：关联问题尚未核实"
         if case.get("skipped"):
-            gap = f"有 {case['skipped']} 个文件未能读取。"
+            gap = f"声明证据：未完整核实变更及验收材料，无法判定证据是否缺失。\n- 有 {case['skipped']} 个文件未能读取。"
         elif case.get("partial"):
             gap = "关键证据不足，无法确定总分。"
         blocks.append("**待核实**\n- " + gap)
@@ -92,6 +92,9 @@ def replay(case):
         )
     history = {f"R1-{i}": status for i, status in enumerate(case.get("history", []), 1)}
     prior = dict(round=1, open={k: "P1 old" for k in history})
+    if history:
+        prior["first_seen"] = {k: ("a" if v=="false_positive" else "b") * 40 for k,v in history.items()}
+        data["_original_line"] = lambda p, ref, line: line in {"old_guard()"}
     m = review_memory.Memory(None, prior, ephemeral=True)
 
     def invoke(prompt, path, schema):
@@ -102,7 +105,10 @@ def replay(case):
                         id=k,
                         status=v,
                         evidence="kernel.py evidence",
-                        local_relation="direct",
+                        local_relation="direct", chain="refuted" if v=="false_positive" else "direct",
+                        citations=[dict(path="kernel.py",line=f["line"],code=f["code"])],
+                        counterexample="checked call and signature", anchor_line=f["line"],
+                        anchor_reason="call",anchor_role="cause",
                     )
                     for k, v in dict(history, N1=case.get("status", "unknown")).items()
                 ]

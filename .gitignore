@@ -17,3 +17,5 @@ v5-stage/
 .regression-snapshots/
 .coverage
 coverage.json
+
+*.revision.json
