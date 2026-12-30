@@ -423,7 +423,7 @@ def apply(
             )
             or re.search(r"\bP[01]\b", prior_text)
             or f["severity"] in opts["verify_severities"]
-            or (opts["independent_verification"] and f["severity"] == "P2"
+            or (opts["independent_verification"] and (f["severity"] == "P2" or f["side"] == "new")
                 and "verification_required" in f)
             or f["severity"] in ("P0", "P1")
             or f["design_conflict"]
@@ -533,6 +533,7 @@ def apply(
         v = verdicts.get(ident)
         if not v or v["status"] != "resolved" or not planning.coherent(v["evidence"]):
             pending.append("独立复核未能确认：" + item["gap"])
+    positions = {}
     accepted_roots = {}
     for key, (f, root, sig, match, local) in candidates.items():
         v = verdicts.get(key)
@@ -584,6 +585,14 @@ def apply(
             elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
                 pending.append(f["path"] + " 相关高风险判断缺少一致证据")
             continue
+        if opts["independent_verification"] and "verification_required" in f and packet.get("head") and f["side"] != "old":
+            before = f["line"]
+            role = inline.semantic_anchor(index, f, v or {})
+            sig = identity(f, index, hunks)
+            positions[key] = dict(original=before, final=f["line"], role=role,
+                                  reason=(v or {}).get("anchor_reason", "")[:160])
+            if not match:
+                match = historical_match(f, sig, previous, old, data["files"])
         if root in accepted_roots and opts["merge_duplicate_findings"]:
             decisions[key] = "merged:" + accepted_roots[root]
             continue
@@ -688,6 +697,7 @@ def apply(
     )
     data["_quality"] = dict(
         adjustments=adjustments,
+        positions=positions,
         proof_paths={k: sorted({r["path"] for r in proof(v, packet)})
                      for k, v in verdicts.items() if v.get("citations")},
         gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},

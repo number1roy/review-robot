@@ -17,7 +17,10 @@
           "local_relation",
           "chain",
           "counterexample",
-          "citations"
+          "citations",
+          "anchor_role",
+          "anchor_line",
+          "anchor_reason"
         ],
         "properties": {
           "id": {
@@ -84,6 +87,22 @@
                 }
               }
             }
+          },
+          "anchor_role": {
+            "type": "string",
+            "enum": [
+              "cause",
+              "condition",
+              "omission",
+              "effect",
+              "overall"
+            ]
+          },
+          "anchor_line": {
+            "type": "integer"
+          },
+          "anchor_reason": {
+            "type": "string"
           }
         }
       }

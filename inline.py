@@ -48,6 +48,26 @@ def anchor(index, finding):
     return matches[0] if len(matches)==1 else None
 
 
+def semantic_anchor(index, finding, verdict):
+    """Never move to an unrelated file or trust a guessed line number."""
+    if finding.get("side") == "old":
+        return "old"
+    path = finding["path"]
+    role = verdict.get("anchor_role")
+    line = verdict.get("anchor_line")
+    added = index.get(path, {})
+    if (role in {"cause", "condition", "omission", "effect"}
+            and verdict.get("anchor_reason", "").strip() and type(line) == int
+            and added.get(line) and any(
+                r.get("path") == path and r.get("line") == line
+                and r.get("code", "").strip() == added[line]
+                for r in verdict.get("citations", []))):
+        finding.update(side="new", line=line, code=added[line])
+        return role
+    finding.update(side="none", line=0, code="")
+    return "overall"
+
+
 def prepare(files, findings):
     index = {f['path']: additions(f['diff']) for f in files}
     texts, plan, seen = [], [], set()
