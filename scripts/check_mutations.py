@@ -16,6 +16,42 @@ LIMITS = "test_review_contracts.Limits."
 CASES = [
     (
         "context.py",
+        "if not fits():",
+        "if False:",
+        "test_post657.Evidence.test_serialized_limit",
+    ),
+    (
+        "source_budget.py",
+        'if len({r["start"] for r in rows}) != len(rows):',
+        "if False:",
+        "test_post657.Evidence.test_duplicate_is_not_complete",
+    ),
+    (
+        "source_budget.py",
+        "and not all(r in contracts or r in extra for r in group)",
+        "and not any(r in contracts or r in extra for r in group)",
+        "test_post657.Evidence.test_required_group_lost",
+    ),
+    (
+        "context.py",
+        'extension = min(hard_room, max(0, data.get("_supplement_room", 0) - left))',
+        "extension = 0",
+        "test_post657.Evidence.test_large_supplement_grows_only_to_cap",
+    ),
+    (
+        "source_budget.py",
+        'changed_full=len(whole & changed)',
+        'changed_full=len(seen & changed)',
+        "test_post657.Evidence.test_structural_grade_and_report",
+    ),
+    (
+        "source_budget.py",
+        "any(s in changed.get(m, ()) for m, _, s in hits)",
+        "False",
+        "test_post657.Evidence.test_required_test_cannot_fit",
+    ),
+    (
+        "context.py",
         'extra = max(0, min(ceiling, demand + remaining) - budget["max_chars"])',
         "extra = 0",
         "test_post656.Coverage.test_single_large_source",

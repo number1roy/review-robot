@@ -466,6 +466,8 @@ def collect(repo, data, opts, old, related):
     # Inspect the pinned sizes before choosing representations. Leave the held
     # reads intact and never preempt a higher-priority historical anchor.
     planned = {}
+    required_groups = data["_required_groups"] = []
+    raw = {}
     if (not data.get("focused") and data.get("command") != "incremental"
             and data["_critical"] and len(choices) <= count):
         raw = {
@@ -486,7 +488,8 @@ def collect(repo, data, opts, old, related):
         ceiling = min(opts["max_extra_context_chars"], room)
         spent = budget["max_chars"] - remaining - left
         consumers = source_budget.caller_contracts(
-            changes, raw, index, load, data["head"], min(32000, max(0, ceiling // 3))
+            changes, raw, index, load, data["head"], min(32000, max(0, ceiling // 3)),
+            required_groups
         ) if count >= len(choices) - len(raw) + 1 and size and ceiling >= 900 else []
         caller_size = sum(len(r["text"]) for r in consumers)
         demand = spent + size + caller_size
@@ -530,6 +533,10 @@ def collect(repo, data, opts, old, related):
         snippets = []
         if not gap:
             return snippets
+        # Model usage is known now. Expand only for actual new excerpts.
+        hard_room = opts["max_extra_context_chars"] - budget["max_chars"]
+        extension = min(hard_room, max(0, data.get("_supplement_room", 0) - left))
+        left += extension
         targets = gap_paths(index, gap)
         if not complete:
             for candidate in re.findall(
@@ -601,6 +608,11 @@ def collect(repo, data, opts, old, related):
                     supplied_windows[key] = start + len(snippet["text"].splitlines())
                     snippets.append(snippet)
                     left -= len(snippet["text"])
+        unused = min(left, extension)
+        left -= unused
+        growth = extension - unused
+        budget["max_chars"] += growth
+        budget["expanded_chars"] = budget.get("expanded_chars", 0) + growth
         return snippets
 
     data["_supplement"] = supplement
@@ -714,8 +726,19 @@ def collect(repo, data, opts, old, related):
 
     # Read the changed side first. Use the remaining allowance for its callers and contracts.
     callers = {row["path"] for row in ctx.get("contracts", []) if row.get("caller")}
-    for p in dependencies(set(paths), index):
+    candidates = dependencies(set(paths), index)
+    if raw:
+        # Probe paired tests before fuzzy matches, even when only the reserve
+        # remains. Never spend the last held read on speculative discovery.
+        paired = {"test_" + PurePosixPath(p).name for p in raw if p.endswith(".py")}
+        def priority(path):
+            name = PurePosixPath(path).name
+            return 0 if name in paired else 1 if name.startswith("test_") and "contract" in name else 2
+        candidates.sort(key=priority)
+    for p in candidates:
         if p not in callers:
+            if raw and left < 1 and count and priority(p) < 2:
+                load(p, data["head"])
             add(p, "head")
     for p in choices:
         if p.endswith(".py"):
@@ -737,4 +760,41 @@ def collect(repo, data, opts, old, related):
     count += held
     left += remaining
     budget["initial_chars"] = budget["max_chars"] - left
+    if raw:
+        optional = source_budget.auxiliary_groups(changes, raw, sources, data["head"], required_groups)
+
+        def refill(sent, fits):
+            # No additional reads. Reuse the reserve after routing and module
+            # passes, with the final serialized request as the hard boundary.
+            nonlocal left
+            original = left
+            added = 0
+            rows = list(sent.get("contracts", []))
+            sent["contracts"] = rows
+            for i, group in enumerate([*required_groups, *optional]):
+                path = group[0]["path"]
+                if path in sent.get("head", {}):
+                    continue
+                pending = [row for row in group if row not in rows]
+                cost = sum(len(r["text"]) for r in pending)
+                keep = 0 if i < len(required_groups) else min(remaining, 2000)
+                if not cost or cost + keep > left + opts["max_extra_context_chars"] - budget["max_chars"]:
+                    continue
+                rows.extend(pending)
+                if not fits():
+                    del rows[-len(pending):]
+                    continue
+                growth = max(0, cost + keep - left)
+                budget["max_chars"] += growth
+                budget["expanded_chars"] = budget.get("expanded_chars", 0) + growth
+                left += growth - cost
+                added += cost
+            budget["refill_chars"] = added
+            # Growth is a separate source of capacity, never count it as reclaimed.
+            budget["reserve_used"] = max(0, min(original, remaining) - left)
+            if not rows:
+                sent.pop("contracts", None)
+
+        if required_groups or optional:
+            data["_refill"] = refill
     return ctx

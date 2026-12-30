@@ -194,7 +194,7 @@ class Budget(TestCase):
             max_extra_context_chars=300,
         )
         text, audit = self.run_review(d)
-        self.assertEqual(audit["coverage"]["grade"], "B")
+        self.assertEqual(audit["coverage"]["grade"], "A")
         self.assertEqual(audit["coverage"]["covered"], 1)
         self.assertIsNotNone(audit["points"])
         self.assertNotIn("辅助材料", text)

@@ -4,6 +4,8 @@ The commands below install **v6.6.3.post6.5.6**. See [configuration and evaluati
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 
+The post6.5.7 candidate in this source tree reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring. The tagged installation below retains the previous grading policy.
+
 ## Using post6.5.6
 
 This version adjusts the source budget to the size of changed files, checks selected Python callers and allows up to two targeted evidence retries. Existing configuration limits still apply. Before upgrading, stop the old instance and back up the configuration, SQLite databases and session directories.

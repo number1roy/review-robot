@@ -325,6 +325,7 @@ def summarize(
     stats=None,
     limit=None,
     delivered=None,
+    full_delivered=None,
 ):
     import efficiency
 
@@ -437,12 +438,14 @@ gap 仅列上述事项之外、阻碍判断的关键证据，例如缺少接口�
         result = invoke(request, path, "module.json")
         if delivered is not None:
             delivered.update(source_budget.supplied(body["context"]))
+        if full_delivered is not None:
+            full_delivered.update(p for p, t in body["context"].get("head", {}).items() if t.strip())
         summaries.append(dict(result, paths=sorted(paths)))
     reconcile_modules(summaries, scope)
     return summaries
 
 
-def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
+def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=None):
     """Bound the actual serialized prompt, without mutating the original file list."""
     import efficiency
 
@@ -557,6 +560,17 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
                 key = "module_only" if f["path"] in reviewed else "unread_files"
                 packet[key].append(f["path"])
         text = encode()
+    if refill and not packet.get("unread_files") and len(text.encode()) < maximum:
+        # Account for the exact evidence payload and already spent model calls.
+        usage = stats or {}
+        free = usage.get("token_budget", limit) - sum(
+            usage.get(k, 0) for k in ("input_tokens", "output_tokens", "verify_reserve")
+        )
+        ceiling = min(maximum, free * 2)
+        if ceiling > len(text.encode()):
+            packet["context"] = dict(packet["context"])
+            refill(packet["context"], lambda: len(encode().encode()) <= ceiling)
+            text = encode()
     size = (len(text.encode()) + 1) // 2
     if stats is not None:
         stats.update(
@@ -569,7 +583,7 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
     return text
 
 
-def coverage(data, answer, uncertain):
+def coverage(data, answer, uncertain, info=None):
     if not data["files"]:
         return "D"
     if (
@@ -580,13 +594,26 @@ def coverage(data, answer, uncertain):
     ):
         return "C"
     ctx = data.get("context", {})
-    if (
-        ctx.get("unavailable")
-        or ctx.get("fragments")
-        or ctx.get("omitted_context")
-        or ctx.get("missing")
-        or any(x.get("unavailable") for x in ctx.get("related", []))
-    ):
+    if info and (info["missing"] or info.get("missing_evidence")):
+        return "C"
+    if ctx.get("missing") or any(x.get("unavailable") for x in ctx.get("related", [])):
+        return "B"
+    if not info:
+        return "B" if any(ctx.get(k) for k in ("unavailable", "fragments", "omitted_context")) else "A"
+    # Only confirmed evidence counts. Optional budget omissions do not invalidate
+    # a complete, checked set of structural excerpts.
+    changed = {f["path"] for f in data["files"]}
+    complete = source_budget.supplied(ctx)
+    for side, path, reason in ctx.get("unavailable", []):
+        if reason != "budget" or (side == "head" and path in changed
+                                  and path not in complete and path not in data["_critical"]):
+            return "B"
+    if any(r["path"] not in complete for r in ctx.get("fragments", [])):
+        return "B"
+    omitted = set(ctx.get("omitted_context", ())) - {"before"}
+    if changed <= complete:
+        omitted.discard("head")
+    if omitted:
         return "B"
     return "A"
 

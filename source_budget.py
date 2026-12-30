@@ -122,7 +122,7 @@ def python_sections(path, text, diff, limit):
     additions = inline.additions(diff)
     if not additions:
         return []
-    lines = text.splitlines(True)
+    lines = physical_lines(text)
     if any(
         i < 1 or i > len(lines) or lines[i - 1].strip() != s
         for i, s in additions.items()
@@ -230,7 +230,7 @@ def fragments(path, text, diff, line, limit):
     rows = python_sections(path, text, diff, limit)
     if rows:
         return rows
-    lines = text.splitlines(keepends=True)
+    lines = physical_lines(text)
     starts = [
         max(0, i - 16)
         for i in dict.fromkeys(
@@ -254,11 +254,13 @@ def supplied(ctx):
     for row in ctx.get("fragments", []):
         if row.get("side") != "head" or not row.get("text"):
             continue
-        if row.get("structured") and row.get("last_complete"):
+        if row.get("structured") and row.get("first_complete") and row.get("last_complete"):
             groups.setdefault(row["path"], []).append(row)
         elif row.get("fragment") is False:
             complete.add(row["path"])
     for path, rows in groups.items():
+        if len({r["start"] for r in rows}) != len(rows):
+            continue
         if all(r["parts"] == len(rows) for r in rows):
             complete.add(path)
     return complete
@@ -275,6 +277,17 @@ def audit(data, packet, module_paths):
     seen = supplied(ctx) | module_paths | supplied({"fragments": extra})
     required = data["_critical"]
     missing = [p for p in required if p not in seen]
+    changed = {f["path"] for f in data["files"] if not f.get("deleted")}
+    whole = {p for p, text in full.items() if text.strip()}
+    whole.update(data.get("_module_full", ()))
+    whole.update(r["path"] for r in extra if r.get("side") == "head"
+                 and r.get("fragment") is False and r.get("text", "").strip())
+    expected = data.get("_required_groups", [])
+    contracts = ctx.get("contracts", [])
+    absent = sorted({group[0]["path"] for group in expected
+                     if group[0]["path"] not in whole
+                     and not all(r in contracts or r in extra for r in group)})
+    linked = {group[0]["path"] for group in expected} - set(required)
     visible = ctx.get("fragments", [])
     chars = sum(
         len(t) for side in ("head", "before") for t in ctx.get(side, {}).values()
@@ -289,6 +302,11 @@ def audit(data, packet, module_paths):
         critical=len(required),
         covered=len(required) - len(missing),
         missing=missing,
+        missing_evidence=absent,
+        evidence_total=len(set(required) | linked),
+        evidence_covered=len((set(required) | linked) - set(missing) - set(absent)),
+        changed_files=len(changed),
+        changed_full=len(whole & changed),
         full_files=len(full),
         fragments=len(visible),
         structured=sum(bool(r.get("structured")) for r in visible),
@@ -300,7 +318,7 @@ def audit(data, packet, module_paths):
 
 
 def require_sources(answer, report):
-    missing = report["missing"]
+    missing = list(dict.fromkeys(report["missing"] + report.get("missing_evidence", [])))
     if not missing:
         return
     paths = "、".join(
@@ -308,7 +326,50 @@ def require_sources(answer, report):
     )
     detail = f"{paths} 等 {len(missing)} 个文件" if len(missing) > 2 else paths
     reason = f"未完整覆盖 {detail} 的变更上下文，无法核实相关行为。"
+    if report.get("missing_evidence"):
+        reason = f"未完整覆盖 {detail} 的关键实现、调用或测试证据。"
     answer.update(partial=True, _source_gap=reason)
+
+
+def physical_lines(text):
+    # Python treats FF and Unicode separators inside comments as ordinary bytes.
+    return re.findall(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$", text)
+
+
+def bound_calls(tree):
+    """Map simple calls to unique lexical from-imports. Ambiguity is not proof."""
+    scope = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef,
+             ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    bindings, calls, parent = {}, [], {}
+    stack = [(tree, tree)]
+    while stack:
+        node, owner = stack.pop()
+        names = bindings.setdefault(owner, {})
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for item in node.names:
+                names.setdefault(item.asname or item.name.split('.')[0], []).append((node, item))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            calls.append((owner, node))
+        elif isinstance(node, ast.arg):
+            names[node.arg] = [None]
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            names[node.id] = [None]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
+            names[node.name] = [None]
+        if isinstance(node, scope):
+            parent[node] = owner
+            owner = node
+        stack.extend((child, owner) for child in ast.iter_child_nodes(node))
+    result = {}
+    for owner, call in calls:
+        while owner:
+            hits = bindings[owner].get(call.func.id)
+            if hits:
+                if len(hits) == 1 and hits[0] and hits[0][0].lineno < call.lineno:
+                    result[call] = hits[0]
+                break
+            owner = parent.get(owner)
+    return result
 
 
 def _imports(tree, path):
@@ -326,7 +387,7 @@ def _imports(tree, path):
         yield module, node
 
 
-def caller_contracts(files, texts, index, load, head, limit):
+def caller_contracts(files, texts, index, load, head, limit, required=None):
     """Probe bounded sibling/import candidates, retain only statically linked callers."""
     if limit < 300:
         return []
@@ -368,27 +429,24 @@ def caller_contracts(files, texts, index, load, head, limit):
             tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError, OverflowError):
             continue
-        aliases = {}
-        for module, imp in _imports(tree, p):
-            for item in imp.names:
-                if item.name in symbols.get(module, ()):
-                    aliases[item.asname or item.name] = (module, item.name, imp)
-        if not aliases:
-            continue
-        lines = text.splitlines(True)
+        modules = dict((imp, module) for module, imp in _imports(tree, p))
+        links = bound_calls(tree)
+        lines = physical_lines(text)
         for fn in tree.body:
             if not isinstance(fn, functions):
                 continue
-            hit = {call.func.id for call in ast.walk(fn) if isinstance(call, ast.Call)
-                   and isinstance(call.func, ast.Name) and call.func.id in aliases}
+            hit = [(modules[imp], item.name, imp) for call in ast.walk(fn) if call in links
+                   for imp, item in [links[call]] if item.name in symbols.get(modules.get(imp), ())]
             if not hit:
                 continue
-            anchors = [dict(path=aliases[k][0], symbol=aliases[k][1]) for k in sorted(hit)]
-            spans = sorted({_span(aliases[k][2]) for k in hit} | {_span(fn)})
+            anchors = [dict(path=m, symbol=name) for m, name in sorted({x[:2] for x in hit})]
+            spans = sorted({_span(imp) for _, _, imp in hit if imp not in list(ast.walk(fn))} | {_span(fn)})
             group = [dict(path=p, side="head", ref=head, anchors=anchors, caller=fn.name,
                           start=a, text="".join(lines[a-1:b]), fragment=True,
                           first_complete=True, last_complete=True) for a, b in spans]
             cost = sum(len(r["text"]) for r in group)
+            if required is not None:
+                required.append(group)
             if cost <= limit:
                 rows.extend(group)
                 limit -= cost
@@ -416,3 +474,65 @@ def plan(files, texts, available):
         if size <= available:
             break
     return selected if size <= available else {}
+
+
+def auxiliary_groups(files, raw, cached, head, required):
+    """Bind directly imported symbols to whole definitions and relevant test methods."""
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    changed, imports = {}, {}
+    for p, text in raw.items():
+        if not p.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            continue
+        edits = inline.additions(files[p]["diff"])
+        for node in tree.body:
+            if isinstance(node, functions) and any(node.lineno <= i <= node.end_lineno for i in edits):
+                changed.setdefault(p, set()).add(node.name)
+        calls = {link for call, link in bound_calls(tree).items()
+                 if any(call.lineno <= line <= call.end_lineno for line in edits)}
+        for module, imp in _imports(tree, p):
+            for item in imp.names:
+                imports.setdefault(module, []).append((p, item.name, (imp, item) in calls))
+
+    optional = []
+    for (p, ref), text in cached.items():
+        if ref != head or not text or not p.endswith(".py") or p in files:
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            continue
+        lines = physical_lines(text)
+
+        def retain(nodes, anchors, role, necessary):
+            rows = []
+            for a, b in sorted({_span(n) for n in nodes}):
+                rows.append(dict(path=p, ref=head, side="head", anchors=anchors,
+                                 role=role, start=a, text="".join(lines[a-1:b]),
+                                 first_complete=True, last_complete=True, fragment=True))
+            (required if necessary else optional).append(rows)
+
+        for node in tree.body:
+            if isinstance(node, functions):
+                links = [x for x in imports.get(p, ()) if x[1] == node.name]
+                if links:
+                    retain([node], [dict(path=f, symbol=s) for f, s, _ in links],
+                           "definition", any(x[2] for x in links))
+
+        # A name match alone cannot establish relevance. Check the imported
+        # module and the actual call, including test-local aliases.
+        bindings = {imp: module for module, imp in _imports(tree, p) if module in files}
+        calls = bound_calls(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, functions) or not node.name.startswith("test_"):
+                continue
+            hits = [(bindings[imp], imp, item.name) for call in ast.walk(node) if call in calls
+                    for imp, item in [calls[call]] if imp in bindings]
+            if hits:
+                retain([node] + [imp for _, imp, _ in hits if imp in tree.body],
+                       [dict(path=m, symbol=s) for m, _, s in hits], "test",
+                       any(s in changed.get(m, ()) for m, _, s in hits))
+    return sorted(optional, key=lambda g: g[0]["role"] != "test")[:32]

@@ -153,6 +153,10 @@ def score(db,key,n,report,fp):
         summary=f"覆盖等级 {scope['grade']} · 已读差异 {scope['files']}/{scope['files']+scope['skipped']}"
         if scope['critical']:
             summary+=f" · 关键源码 {scope['covered']}/{scope['critical']}"
+        if scope.get('evidence_total'):
+            summary+=f" · 关键证据 {scope['evidence_covered']}/{scope['evidence_total']}"
+        if scope.get('changed_files'):
+            summary+=f" · 变更文件全文 {scope['changed_full']}/{scope['changed_files']}"
         lines.append(summary)
     if weight!=100:
         lines.append('按适用项权重折算为百分制。')
