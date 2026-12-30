@@ -1,4 +1,4 @@
-# 从 V5 或较早的 V6 升级到 v6.2.2
+# 从 V5 或较早的 V6 升级到 v6.6.3.post6.5.6
 
 适用于通过 Git 部署、使用默认 config.json 的实例。自定义配置的数据库文件名随配置文件的主名变化。先在原目录执行命令，确认操作的是实际服务目录。
 
@@ -16,7 +16,7 @@ cp config.json "$backup/"
 for db in config.live.sqlite config.preview.sqlite; do
   if test -f "$db"; then
     sqlite3 "$db" ".backup '$backup/$db'"
-    test "$(sqlite3 -readonly "$backup/$db" 'pragma integrity_check')" = ok
+    test "$(sqlite3 "$backup/$db" 'pragma integrity_check')" = ok
   fi
 done
 echo "$backup"
@@ -27,8 +27,8 @@ echo "$backup"
 ## 2. 在新目录验证
 
 ```bash
-new="$HOME/review-robot-6.2.2"
-git clone --branch v6.2.2 --single-branch https://github.com/number1roy/review-robot.git "$new"
+new="$HOME/review-robot-6.6.3.post6.5.6"
+git clone --branch v6.6.3.post6.5.6 --single-branch https://github.com/number1roy/review-robot.git "$new"
 cp "$backup/config.json" "$new/"
 for db in config.live.sqlite config.preview.sqlite; do
   if test -f "$backup/$db"; then cp "$backup/$db" "$new/"; fi

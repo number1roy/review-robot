@@ -1,15 +1,23 @@
 # Review Robot
 
-The commands below install the current main branch. See [configuration and evaluation](docs/v6.6.md).
+The commands below install **v6.6.3.post6.5.6**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
+
+## Using post6.5.6
+
+This version adjusts the source budget to the size of changed files, checks selected Python callers and allows up to two targeted evidence retries. Existing configuration limits still apply. Before upgrading, stop the old instance and back up the configuration, SQLite databases and session directories.
+
+After the first successful scan, send `@alex-ai review fresh` to retry an incomplete review from scratch, including at the same commit. Use `@alex-ai recheck` to revisit earlier findings and `@alex-ai score` for the evidence breakdown. Replace `alex-ai` with your configured name. Send one command per new top-level PR comment.
+
+Coverage grade B can mean that the reviewer used structured source excerpts even when all critical changes were covered. Grade C indicates an incomplete review or unresolved rating. Grade D means there was no readable diff. Coverage and the review score are separate.
 
 ## Quick start
 
 Use macOS or Linux with Python 3.9+, venv, Git 2.25+ and a signed-in Codex CLI. The CLI must support structured output, ephemeral runs and session resume. Provide a token for the target platform with repository and PR read access. Publishing requires both conversation and inline comment permissions.
 
 ```bash
-git clone --branch main https://github.com/number1roy/review-robot.git
+git clone --branch v6.6.3.post6.5.6 --single-branch https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py --check
 python3 deploy.py

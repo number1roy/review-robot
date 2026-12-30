@@ -294,6 +294,7 @@ def audit(data, packet, module_paths):
         structured=sum(bool(r.get("structured")) for r in visible),
         module_files=len(module_paths),
         sent_chars=chars,
+        caller_sent_chars=sum(len(r["text"]) for r in ctx.get("contracts", []) if r.get("caller")),
         supplemented=int(bool(extra)),
     )
 
@@ -308,3 +309,110 @@ def require_sources(answer, report):
     detail = f"{paths} 等 {len(missing)} 个文件" if len(missing) > 2 else paths
     reason = f"未完整覆盖 {detail} 的变更上下文，无法核实相关行为。"
     answer.update(partial=True, _source_gap=reason)
+
+
+def _imports(tree, path):
+    """Resolve explicit Python imports without importing the target repository."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or not node.module:
+            continue
+        root = PurePosixPath()
+        if node.level:
+            parents = PurePosixPath(path).parents
+            if node.level > len(parents):
+                continue
+            root = parents[node.level - 1]
+        module = str(root / (node.module.replace(".", "/") + ".py"))
+        yield module, node
+
+
+def caller_contracts(files, texts, index, load, head, limit):
+    """Probe bounded sibling/import candidates, retain only statically linked callers."""
+    if limit < 300:
+        return []
+    symbols = {}
+    candidates = set()
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    for p, text in texts.items():
+        if not text or not p.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            continue
+        lines = inline.additions(files[p]["diff"])
+        for node in tree.body:
+            if isinstance(node, functions) and any(node.lineno <= i <= node.end_lineno for i in lines):
+                symbols.setdefault(p, set()).add(node.name)
+        candidates.update(m for m, _ in _imports(tree, p))
+    if not symbols:
+        return []
+    prefixes = {re.sub(r"_v\d+$", "", p[:-3]) for p in symbols}
+    siblings = {
+        p for p in index if p.endswith(".py")
+        and re.sub(r"_v\d+$", "", p[:-3]) in prefixes
+    }
+    rows = []
+    targets = sorted(
+        (p for p in (siblings | candidates) - files.keys()
+         if index.get(p) in ("100644", "100755")),
+        key=lambda p: (p not in siblings, p),
+    )
+    for p in targets[:4]:
+        if limit < 300:
+            break
+        text = load(p, head)
+        if not text or not any(name in text for names in symbols.values() for name in names):
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            continue
+        aliases = {}
+        for module, imp in _imports(tree, p):
+            for item in imp.names:
+                if item.name in symbols.get(module, ()):
+                    aliases[item.asname or item.name] = (module, item.name, imp)
+        if not aliases:
+            continue
+        lines = text.splitlines(True)
+        for fn in tree.body:
+            if not isinstance(fn, functions):
+                continue
+            hit = {call.func.id for call in ast.walk(fn) if isinstance(call, ast.Call)
+                   and isinstance(call.func, ast.Name) and call.func.id in aliases}
+            if not hit:
+                continue
+            anchors = [dict(path=aliases[k][0], symbol=aliases[k][1]) for k in sorted(hit)]
+            spans = sorted({_span(aliases[k][2]) for k in hit} | {_span(fn)})
+            group = [dict(path=p, side="head", ref=head, anchors=anchors, caller=fn.name,
+                          start=a, text="".join(lines[a-1:b]), fragment=True,
+                          first_complete=True, last_complete=True) for a, b in spans]
+            cost = sum(len(r["text"]) for r in group)
+            if cost <= limit:
+                rows.extend(group)
+                limit -= cost
+    return rows
+
+
+def plan(files, texts, available):
+    """Keep every critical file represented before spending on full copies."""
+    from planning import module
+
+    size = sum(len(t) for t in texts.values() if t)
+    if size <= available:
+        return {}
+    choices = []
+    for p, raw in texts.items():
+        if raw and p.endswith((".py", ".pyi")):
+            parts = python_sections(p, raw, files[p]["diff"], available)
+            saved = len(raw) - sum(len(r["text"]) for r in parts)
+            if parts and saved > 0:
+                choices.append((module(p) != "tests", -saved, p, parts))
+    selected = {}
+    for _, delta, p, parts in sorted(choices):
+        selected[p] = parts
+        size += delta
+        if size <= available:
+            break
+    return selected if size <= available else {}

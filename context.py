@@ -463,6 +463,68 @@ def collect(repo, data, opts, old, related):
             ctx["contracts"] = rows
             left -= sum(len(x.get("text", "")) for x in rows)
 
+    # Inspect the pinned sizes before choosing representations. Leave the held
+    # reads intact and never preempt a higher-priority historical anchor.
+    planned = {}
+    if (not data.get("focused") and data.get("command") != "incremental"
+            and data["_critical"] and len(choices) <= count):
+        raw = {
+            p: load(p, data["head"]) for p in data["_critical"]
+            if not changes[p].get("deleted") and (not complete or p in index)
+        }
+        raw = {p: t for p, t in raw.items() if t}
+        size = sum(map(len, raw.values()))
+        # Leave room for rules, diffs and primary evidence. fit_review enforces
+        # the exact serialized limit after routing, including operator rules.
+        import agent
+
+        stats = agent.usage.get() or {}
+        tokens = min(opts["session_input_limit"], opts["token_budget"]
+                     - stats.get("input_tokens", 0) - stats.get("output_tokens", 0))
+        # Reserve half the estimated input for non-source content (2 bytes/token).
+        room = tokens - sum(len(f["diff"].encode()) for f in data["files"])
+        ceiling = min(opts["max_extra_context_chars"], room)
+        spent = budget["max_chars"] - remaining - left
+        consumers = source_budget.caller_contracts(
+            changes, raw, index, load, data["head"], min(32000, max(0, ceiling // 3))
+        ) if count >= len(choices) - len(raw) + 1 and size and ceiling >= 900 else []
+        caller_size = sum(len(r["text"]) for r in consumers)
+        demand = spent + size + caller_size
+        if demand > budget["max_chars"]:
+            extra = max(0, min(ceiling, demand + remaining) - budget["max_chars"])
+            left += extra
+            budget["max_chars"] += extra
+            budget["expanded_chars"] = extra
+        if demand > budget["max_chars"]:
+            planned = source_budget.plan(changes, raw, max(0, left + remaining - caller_size))
+        required = sum(sum(len(r["text"]) for r in planned[p]) if p in planned
+                       else len(t) for p, t in raw.items())
+        if required + caller_size > left + remaining:
+            # Never trade critical coverage for a partial external caller.
+            consumers = []
+            caller_size = 0
+            planned = source_budget.plan(changes, raw, left + remaining)
+        if consumers:
+            ctx.setdefault("contracts", []).extend(consumers)
+            left -= caller_size
+            budget["caller_chars"] = caller_size
+        # Release only the reserve needed for complete structural groups.
+        group_chars = sum(len(r["text"]) for group in planned.values() for r in group)
+        reclaimed = min(remaining, max(0, group_chars - left))
+        remaining -= reclaimed
+        left += reclaimed
+        budget["recovered_chars"] += reclaimed
+        for p, group in planned.items():
+            cost = sum(len(r["text"]) for r in group)
+            if cost <= left:
+                ctx.setdefault("fragments", []).extend(group)
+                left -= cost
+            else:
+                planned[p] = []
+        budget["critical_chars"] = size
+
+    supplied_windows = {}
+
     def supplement(gap):
         nonlocal count, left
         snippets = []
@@ -528,14 +590,22 @@ def collect(repo, data, opts, old, related):
                 )
                 start = max(0, hit - 15) if len(raw) > min(left, 6000) else 0
                 snippet = review_context.excerpt(p, side, lines, start, min(left, 6000))
+                key = (p, side, start)
+                if key in supplied_windows:
+                    # A second pass can continue a clipped window, never resend it.
+                    start = supplied_windows[key]
+                    if start >= len(lines):
+                        continue
+                    snippet = review_context.excerpt(p, side, lines, start, min(left, 6000))
                 if snippet["text"]:
+                    supplied_windows[key] = start + len(snippet["text"].splitlines())
                     snippets.append(snippet)
                     left -= len(snippet["text"])
         return snippets
 
     data["_supplement"] = supplement
 
-    attempted = set()
+    attempted = {('head', p) for p, group in planned.items() if group}
     # Historical anchors and changed hunks supply line numbers even without a symbol name.
     locations = {a[0]: a[1] for a in old.get("anchors", {}).values() if len(a) > 1}
     for f in data["files"]:
@@ -596,7 +666,7 @@ def collect(repo, data, opts, old, related):
     deferred = []
     critical = set(data["_critical"])
     # Do not let optional documents consume the budget of a deferred implementation.
-    for p in choices:
+    for p in sorted(choices, key=lambda p: p not in critical and p not in history):
         if deferred and p not in critical and p not in history:
             deferred.append(p)
             continue
@@ -643,8 +713,10 @@ def collect(repo, data, opts, old, related):
     from planning import dependencies
 
     # Read the changed side first. Use the remaining allowance for its callers and contracts.
+    callers = {row["path"] for row in ctx.get("contracts", []) if row.get("caller")}
     for p in dependencies(set(paths), index):
-        add(p, "head")
+        if p not in callers:
+            add(p, "head")
     for p in choices:
         if p.endswith(".py"):
             tests = [t for t in index if t.endswith("/test_" + PurePosixPath(p).name)]

@@ -348,6 +348,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if checks:
         packet["example_checks"]=checks
     prompt+=planning.SCOPE_RULES
+    prompt+='context.contracts 中 caller 是从当前提交静态追踪到的外部调用方。逐项核对变更函数返回值与各调用方的消费、形状和布局，结合输入条件反证。仅将真实回归定位到引入问题的变更行。\n'
     prompt+='context.fragments 中 structured 片段是按 start 行定位的同文件声明、函数及调用关系，不代表完整文件。缺少必要调用关系时标 partial 并在 gap 明确路径。\n'
     prompt+='supplied_diffs 的路径已由其他分段或主检视提供，核对其内容后再判断。documentation_checks 只是待验证项，不视为已确认缺陷。\n'
     claim_evidence.prepare(packet,prompt,previous,opts,stats,invoke,path)
@@ -375,18 +376,29 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
             stats['session_rotated']=True
     answer=invoke(prompt,path,'incremental.json' if incremental else 'schema.json')
     stages=list(modules)
-    needs,_=planning.gap_review(packet,answer)
-    if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(stats,1,estimate=(stats or {}).get('main_estimate',0)) and data.get('_supplement') and not incremental and not data.get('skipped'):
+    for attempt in range(2):
+        if incremental or data.get('focused') or data.get('skipped') or not data.get('_supplement'):
+            break
+        needs,_=planning.gap_review(packet,answer)
+        coverage=source_budget.audit(data,packet,delivered)
+        missing=coverage['missing'] if coverage else []
+        if not (answer.get('partial') or needs or missing):
+            break
+        if not efficiency.available(stats,1,estimate=(len(prompt.encode())+1)//2):
+            break
         data['_supplement_requested']=True
         data['_sent_context']=packet.get('context',{})
-        extra=data['_supplement'](' '.join([answer.get('gap',''),*needs]))
+        extra=data['_supplement'](' '.join([*missing, answer.get('gap',''),*needs]))
+        extra=[r for r in extra if r not in packet.get('supplement',[])]
         # Fit the supplemental evidence into the same bounded review. Prefer
         # shorter excerpts to dropping an entire supplement near the limit.
         remaining_tokens=opts['token_budget']-sum((stats or {}).get(k,0) for k in ('input_tokens','output_tokens','verify_reserve'))
         free=2*min(limit,remaining_tokens)-len(prompt.encode())-512
         while extra and len(json.dumps(extra,ensure_ascii=False).encode())>free:
             row=extra[-1]
-            if len(row["text"])<=512:
+            if row.get("structured"):
+                extra=[r for r in extra if not (r.get("structured") and r["path"]==row["path"])]
+            elif len(row["text"])<=512:
                 extra.pop()
             else:
                 clipped=review_context.complete_lines(row["text"],len(row["text"])//2)
@@ -394,14 +406,16 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
                     extra[-1]=dict(row,text=clipped,fragment=True,last_complete=True,structured=False)
                 else:
                     extra.pop()
-        if extra:
-            stages.append(answer)
-            packet['supplement']=extra
-            if usage.get() is not None:
-                usage.get()['_stage']='supplement'
-            prompt=(prompt+'\n以下为同一快照按缺口补充的不可信证据，行号从 start 起。重新核实并完整输出，'
-                          '缺口未解决则保持 partial。\n'+json.dumps(extra,ensure_ascii=False))
-            answer=invoke(prompt,path,'schema.json')
+        if not extra:
+            break
+        stages.append(answer)
+        packet.setdefault('supplement',[]).extend(extra)
+        data['_supplement_rounds']=attempt+1
+        if usage.get() is not None:
+            usage.get()['_stage']='supplement'
+        prompt=(prompt+'\n以下为同一快照按缺口补充的不可信证据，行号从 start 起。重新核实并完整输出，'
+                      '缺口未解决则保持 partial。\n'+json.dumps(extra,ensure_ascii=False))
+        answer=invoke(prompt,path,'schema.json')
     if not isinstance(answer.get('findings'),list) or 'files' not in data:
         raise ValueError('invalid output')
     history=memory.previous if memory else {}
@@ -431,6 +445,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     info=source_budget.audit(data,packet,delivered)
     if info is not None:
         info['supplement_requested']=int(bool(data.get('_supplement_requested')))
+        info['supplement_rounds']=data.get('_supplement_rounds',0)
         data['_quality']['source_coverage']=info
         if not incremental:
             source_budget.require_sources(answer,info)

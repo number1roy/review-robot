@@ -582,6 +582,7 @@ def coverage(data, answer, uncertain):
     ctx = data.get("context", {})
     if (
         ctx.get("unavailable")
+        or ctx.get("fragments")
         or ctx.get("omitted_context")
         or ctx.get("missing")
         or any(x.get("unavailable") for x in ctx.get("related", []))

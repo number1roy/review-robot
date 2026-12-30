@@ -15,6 +15,42 @@ SCOPE = (
 LIMITS = "test_review_contracts.Limits."
 CASES = [
     (
+        "context.py",
+        'extra = max(0, min(ceiling, demand + remaining) - budget["max_chars"])',
+        "extra = 0",
+        "test_post656.Coverage.test_single_large_source",
+    ),
+    (
+        "source_budget.py",
+        "aliases[item.asname or item.name]",
+        "aliases[item.name]",
+        "test_post656.Coverage.test_1314",
+    ),
+    (
+        "source_budget.py",
+        'choices.append((module(p) != "tests", -saved, p, parts))',
+        'choices.append((False, -saved, p, parts))',
+        "test_post656.Coverage.test_prefer_test_compression",
+    ),
+    (
+        "agent.py",
+        "for attempt in range(2):",
+        "for attempt in range(1):",
+        "test_post656.Coverage.test_supplement_twice",
+    ),
+    (
+        "context.py",
+        "start = supplied_windows[key]",
+        "start = 0",
+        "test_post656.Coverage.test_second_window_continues",
+    ),
+    (
+        "agent.py",
+        "extra=[r for r in extra if r not in packet.get('supplement',[])]",
+        "extra=list(extra)",
+        "test_post656.Coverage.test_no_duplicate_retry",
+    ),
+    (
         "adjudication.py",
         "if key in untouched:",
         "if False:",

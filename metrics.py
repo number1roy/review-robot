@@ -55,6 +55,11 @@ def aggregate(db, version=None):
             source["samples"] += 1
             for name in (
                 "max_chars",
+                "critical_chars",
+                "expanded_chars",
+                "caller_chars",
+                "caller_sent_chars",
+                "supplement_rounds",
                 "sent_chars",
                 "reads",
                 "reused",

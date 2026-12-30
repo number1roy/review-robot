@@ -130,7 +130,7 @@ class Budget(TestCase):
         self.assertEqual(len(d["context"]["head"]), 24)
         for n in (60000, 60001):
             with self.subTest(n=n):
-                d = collect({"x.py": "x=1".ljust(n)})
+                d = collect({"x.py": "x=1".ljust(n)}, max_extra_context_chars=60000)
                 self.assertEqual("x.py" in d["context"]["head"], n == 60000)
                 self.assertLessEqual(d["_source_budget"]["initial_chars"], 60000)
                 if n == 60000:
