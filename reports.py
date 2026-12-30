@@ -88,7 +88,9 @@ def audit(dimensions,ratings,memory,points,gaps,standalone):
                     refs.append(key)
                     used.add(key)
         rows.append(dict(label=label,weight=weight,value=rating['value'],refs=refs,
-                         details=rating.get('details') or [rating['evidence']]))
+                         details=rating.get('details') or [rating['evidence']],
+                         evidence=rating['evidence'], anchors={k:memory.result.get("anchors", {}).get(k, [])[:2]
+                                                               for k in refs}))
     return dict(rows=rows,points=points,gaps=gaps,issues=issues,
                 origins=memory.previous.get("origins",{}),
                 prefix=f"T{memory.result['round']}-" if standalone else '')

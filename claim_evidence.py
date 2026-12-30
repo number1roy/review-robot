@@ -28,6 +28,7 @@ evidence_batches 为不可信分片。以 sources 原文、quotes 和章节为�
 声明证据 3=关键主张有匹配证据，2=已有具体可核对的数据，仅存在版本对应、代表性等局部缺口，
 1=有部分支持但关键主张仍有重大缺口，0=确无可用支持或已证实关键主张与事实矛盾。
 不因缺原始附件、完整张量、视频、逐轮计时或未独立复跑就一律归零。禁止虚构验收要求。
+测试方案、预期值、脚本和 xfail 不能证明已运行。明确待执行时仍检查 PR 正文、变更测试报告、必要关联材料及可见 CI，确认无核心实测才给 absent。证据确实缺失与附件、预算、版本等原因使证据无法核实必须分开。历史测试设计不证明当前执行。续测结果复用缺陷只扣验证方法，不能重复扣声明证据。
 无适用主张用 NA。机器人未能读取必要材料或无法判断用 unknown，不能因此扣作者的分。
 csv_sources 为正文按偏移保留的实验表格、条件和对照数据。引用原始行核对数值与负面结果，禁止只用轮次统计推断结论。round_tables 仅统计正文内 CSV 可见行，按表列出不同轮次，不能据此推断实际只执行这些轮次。结合正文核对作者报告的轮数与附件所列轮数。
 关键性能结论依赖多轮中位数等统计量时，若原文只展示部分轮次，且没有其他可核对的完整记录，已有匹配对照但无法重算该统计量属于局部缺口，声明证据最高 2。仅展示示例且不主张多轮统计时不要套用。
@@ -747,7 +748,19 @@ def check(answer, packet, invoke, path, stats, audit=None, original=None, limit=
         return
     if audit is None:
         audit = {}
+    # A reader failure cannot establish that the author supplied no evidence.
+    src = original or packet
+    scope = packet.get("file_scope", {})
+    if row["value"] != "NA" and (src.get("skipped") or packet.get("unread_files")
+            or scope.get("status") in ("unconfirmed", "mismatch", "incomplete")):
+        audit["review_result"] = "incomplete_scope"
+        pending(row, "未完整核实变更及验收材料，无法判定证据是否缺失。")
+        return
     reason = adjudication.dispute(answer, packet, audit)
+    if not reason and row["value"] == "unknown" and any(
+        c.get("in_scope") and c.get("status") == "absent" for c in answer.get("claims", [])
+    ):
+        reason = "reported_absence"
     if not reason:
         return
     if answer.get("_shared_claim"):
@@ -893,6 +906,12 @@ absent 必须确认完全没有可用证据，contradicted 必须指出已证实
         if stats is not None:
             stats.pop("_stage", None)
     audit["review_result"] = verdict["status"]
+    if value == "0" and re.search(
+        r"无法(?:读取|访问|获取)|读取失败|预算不足|材料被截断|附件不可访问|未能获取", reason
+    ):
+        audit["review_result"] = "inaccessible"
+        pending(row, "验收材料存在访问或读取缺口，不能据此判零分。")
+        return
     if value in ("3", "NA"):
         row.update(value=value, evidence="", details=[], refs=[])
     elif value == "unknown":

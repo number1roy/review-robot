@@ -172,6 +172,10 @@ class Memory:
         for key in ids.values():
             first[key] = data["head"]
         self.result["first_seen"] = first
+        categories = dict(previous.get("categories", {}))
+        categories.update({ids[i]: name for i,name in answer.get("categories", {}).items() if i in ids})
+        categories.update({k:f["category"] for k,f in reassessed.items() if "category" in f})
+        self.result["categories"] = {k:v for k,v in categories.items() if k in active}
         self.result["signatures"]=signatures
         self.result["matched_anchors"]={k:a for k,(_,a) in answer.get("matched",{}).items()}
         if self.fresh or previous.get('work_id'):

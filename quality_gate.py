@@ -221,6 +221,30 @@ def grade(answer, refs, checks, blocked, known=None):
             used.update(valid)
 
 
+def allocate(rows, categories):
+    """Keep one primary owner. Never invent a score for mixed causes."""
+    changes = []
+    if len(rows) != 5:
+        return changes
+    for pos, row in enumerate(rows):
+        refs = row.get("refs", [])
+        if not refs or row["value"] not in ("0", "1", "2"):
+            continue
+        kinds = {categories.get(k) for k in refs}
+        if kinds == {"suggestion"}:
+            row.update(value="3", refs=[], evidence="", details=[])
+            changes.append([pos, "advice"])
+        elif "suggestion" in kinds or (pos != 2 and "test_gap" in kinds):
+            if kinds == {"test_gap"} and rows[2]["value"] == "3":
+                rows[2].update(row)
+                row.update(value="3", refs=[], evidence="", details=[])
+                changes.append([pos, "validation"])
+            else:
+                row.update(value="unknown", refs=[], evidence="多个扣分原因须分维度重新核定", details=[])
+                changes.append([pos, "mixed"])
+    return changes
+
+
 def identity(f, index, hunks):
     """Use evidence independent of the model's free-form root description."""
     line = inline.anchor(index, f)
@@ -650,6 +674,13 @@ def apply(
     ):
         pending.append("部分历史高风险项未能独立核实")
     if findings or old or any("refs" in x for x in answer.get("ratings", [])):
+        categories = {k: item[0]["category"] for k, item in candidates.items() if k in refs}
+        categories.update({k: f["category"] for k, f in reassessed.items()})
+        categories.update({k: v for k, v in previous.get("categories", {}).items()
+                           if k in old and k not in categories})
+        changes = allocate(answer.get("ratings", []), categories)
+        if changes:
+            adjustments["allocation"] = changes
         grade(
             answer,
             refs,
@@ -686,6 +717,7 @@ def apply(
     if pending:
         answer.update(partial=True, gap="；".join(dict.fromkeys(pending))[:220])
     answer.update(
+        categories={str(i):f["category"] for i,f in enumerate(kept,1)},
         signatures=signatures,
         matched=matched,
         reassessed=reassessed,
