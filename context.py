@@ -644,13 +644,16 @@ def collect(repo, data, opts, old, related):
 
     data["_supplement"] = supplement
 
-    def original_line(path, ref, code):
+    def original_line(path, ref, code, line):
         # Only compare the host-selected original revision and a current,
         # verified citation. Share the task's existing source read limit.
         prior = load(path, ref)
         if prior is None:
             return None
-        return any(line.strip() == code.strip() for line in source_budget.physical_lines(prior))
+        current = load(path, data["head"])
+        if current is None:
+            return None
+        return source_budget.compare_citation(path, prior, current, line, code)
 
     if old.get("open"):
         data["_original_line"] = original_line

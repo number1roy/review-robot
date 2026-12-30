@@ -577,3 +577,65 @@ def auxiliary_groups(files, raw, cached, head, required):
                        [dict(path=m, symbol=s) for m, _, s in hits], "test",
                        any(s in changed.get(m, ()) for m, _, s in hits))
     return sorted(optional, key=lambda g: g[0]["role"] != "test")[:32]
+
+
+def _citation_scope(text, lines, code):
+    """Resolve matching physical lines to qualified Python owners and branches."""
+    tree = ast.parse(text)
+    definitions = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    owners = {()}
+    repeated = set()
+    hits = {}
+    stack = [(tree, (), ())]
+    while stack:
+        node, owner, branch = stack.pop()
+        if isinstance(node, definitions):
+            owner += ((type(node).__name__, node.name),)
+            if owner in owners:
+                repeated.add(owner)
+            owners.add(owner)
+        if isinstance(node, ast.stmt) and lines[node.lineno - 1] == code:
+            hits[node.lineno] = (owner, branch)
+        for field, value in ast.iter_fields(node):
+            children = value if isinstance(value, list) else (value,)
+            nested = branch
+            if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.Try,
+                                 ast.With, ast.AsyncWith, ast.ExceptHandler)):
+                predicate = getattr(node, "test", None) or getattr(node, "iter", None)
+                nested += ((type(node).__name__, field, ast.dump(predicate) if predicate else None),)
+            for child in children:
+                if isinstance(child, ast.AST):
+                    stack.append((child, owner, nested))
+    return owners, repeated, hits
+
+
+def compare_citation(path, prior, current, number, code):
+    """True for pre-existing evidence, False for new evidence, None if ambiguous."""
+    before, after = ([line.strip() for line in physical_lines(text)] for text in (prior, current))
+    if not code or not 1 <= number <= len(after) or after[number - 1] != code:
+        return None
+    if not path.endswith((".py", ".pyi")):
+        if after.count(code) != 1:
+            return None
+        if code not in before:
+            return False
+        # No reliable parser here. A moved line alone cannot prove provenance.
+        if before.count(code) == 1 and before[:number] == after[:number]:
+            return True
+        return None
+    try:
+        _, duplicates, hits = _citation_scope(current, after, code)
+        old_owners, old_duplicates, old_hits = _citation_scope(prior, before, code)
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return None
+    if number not in hits:
+        return None
+    owner, branch = hits[number]
+    if any(owner[:i] in duplicates | old_duplicates for i in range(1, len(owner)+1)):
+        return None
+    if sum(scope == owner for scope, _ in hits.values()) != 1:
+        return None
+    matches = [context for scope, context in old_hits.values() if scope == owner]
+    if not matches:
+        return False if owner in old_owners or code not in before else None
+    return True if matches == [branch] else None

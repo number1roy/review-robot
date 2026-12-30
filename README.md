@@ -8,7 +8,9 @@
 
 [English](README_EN.md) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [架构](docs/architecture.md) · [开发路线](ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
 
-## post6.5.14 本地候选版
+## post6.5.15 本地候选版
+
+P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人会暂停评分。复检按 Python 类、函数和分支核对历史引用。更换提交后，已匹配的人工误报纠正会交给独立复核重新判断。
 
 现有命令和部署配置保持兼容。下方安装命令仍使用已发布的 post6.5.6。运行候选源码时，使用 `@alex-ai review fresh` 重新完整检视，使用 `@alex-ai recheck` 核对已有意见。大 PR 会考虑分类实际用量，优先保留未覆盖的差异。复检会核对原始证据和新测试，无法确认的旧意见保留待核实。人工修改过 GitCode 评论后，可按[修订指南](docs/manual-revisions.md)显式同步本地记录。
 

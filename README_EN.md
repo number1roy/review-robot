@@ -4,7 +4,7 @@ The commands below install **v6.6.3.post6.5.6**. See [configuration and evaluati
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 
-The post6.5.14 source candidate accounts for routing cost on large PRs, checks historical evidence during rechecks and supports [explicit GitCode correction imports](docs/manual-revisions.md). It reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring. The tagged installation below retains the previous grading policy.
+The post6.5.15 source candidate withholds scores for unresolved P2 verification, checks Python citation scope and preserves manual counterevidence across revisions. It accounts for routing cost on large PRs, checks historical evidence during rechecks and supports [explicit GitCode correction imports](docs/manual-revisions.md). It reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring. The tagged installation below retains the previous grading policy.
 
 ## Using post6.5.6
 

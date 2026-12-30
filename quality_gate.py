@@ -165,7 +165,7 @@ def reconcile_history(key, check, previous, data, packet):
         if original == current:
             states.append(True)
         elif read:
-            present = read(path, original, code)
+            present = read(path, original, code, row["line"])
             if present is not None:
                 states.append(present)
                 continue
@@ -470,8 +470,6 @@ def apply(
             challenge.pop(key, None)
             roots.pop(root, None)
             continue
-        if manual and manual.get("status") == "false_positive":
-            challenge[key] = dict(f, prior_counterexample=manual["evidence"])
         result = None
         if f["verification"] != "none":
             try:
@@ -490,7 +488,10 @@ def apply(
         prior_text = old.get(match) or previous.get("archive", {}).get(match, {}).get(
             "issue", ""
         )
-        if (
+        if manual.get("status") == "false_positive":
+            challenge[key] = dict(f, prior_counterexample=manual["evidence"],
+                                  prior_issue_id=match, prior_head=manual["head"])
+        elif (
             (
                 match in old
                 and previous.get("risks", {}).get(match) != adjudication.risk(f)
@@ -625,8 +626,6 @@ def apply(
                 verdicts[key] = v
             if f["severity"] != level:
                 adjustments[key] = "advice:" + level + "->P3"
-            if v and v["status"] == "unknown" and level == "P2":
-                pending.append(f["path"] + " 的调用链或反证待核实")
         # A fact about syntax, a path or one example cannot decide an unrelated claim.
         relation = (v or {}).get("local_relation", "uncertain")
         conflict_local = local in ("confirmed", "refuted") and relation != "unrelated"
@@ -663,6 +662,9 @@ def apply(
                 pending.append("历史问题风险等级待核实")
             if decisions[key] == "unverified" and missing:
                 pending.append(f["path"] + " 缺少必要的本地验证证据")
+            elif decisions[key] == "unverified" and f["severity"] == "P2":
+                reason = failure if not v else "调用链或反证待核实"
+                pending.append(f["path"] + " " + reason)
             elif decisions[key] == "unverified" and f["severity"] in ("P0", "P1"):
                 pending.append(f["path"] + " 相关高风险判断缺少一致证据")
             continue

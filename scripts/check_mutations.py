@@ -14,6 +14,12 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("quality_gate.py", 'elif decisions[key] == "unverified" and f["severity"] == "P2":',
+     'elif False:', "test_post6515.Verification.test_no_verdict"),
+    ("quality_gate.py", 'prior_counterexample=manual["evidence"]', 'prior_counterexample=None',
+     "test_post6515.Verification.test_manual_counterexample_survives"),
+    ("source_budget.py", "if scope == owner]", "if True]",
+     "test_post6515.History.test_same_text_different_function"),
     ("source_budget.py", "elif isinstance(node, ast.arg):", "elif False:",
      "test_post657.Evidence.test_shadowing"),
     ("context.py", 'if current and current == load(prior, meta["merge_base"]):', 'if current:',

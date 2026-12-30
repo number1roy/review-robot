@@ -94,7 +94,7 @@ def replay(case):
     prior = dict(round=1, open={k: "P1 old" for k in history})
     if history:
         prior["first_seen"] = {k: ("a" if v=="false_positive" else "b") * 40 for k,v in history.items()}
-        data["_original_line"] = lambda p, ref, line: line in {"old_guard()"}
+        data["_original_line"] = lambda p, ref, line, number: line in {"old_guard()"}
     m = review_memory.Memory(None, prior, ephemeral=True)
 
     def invoke(prompt, path, schema):
