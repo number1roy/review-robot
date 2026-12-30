@@ -90,7 +90,7 @@ class Memory:
         checks = {}
         for check in answer['followup']:
             key = check['id']
-            if key not in old or key in checks or check['status'] not in ('fixed','open','unknown','false_positive','obsolete','regressed'):
+            if key not in old or key in checks or check['status'] not in ('fixed','partially_fixed','open','unknown','false_positive','obsolete','regressed'):
                 raise ValueError('invalid issue reference')
             checks[key] = check
         cycle = max(previous.get('round',0),self.last_round)+1
@@ -102,7 +102,7 @@ class Memory:
         for key,(sig,_) in answer.get("matched",{}).items():
             signatures[key]=sig
         ids={}
-        labels={'fixed':'已修复','open':'仍存在','unknown':'待核实','obsolete':'已失效',
+        labels={'partially_fixed':'部分修复','fixed':'已修复','open':'仍存在','unknown':'待核实','obsolete':'已失效',
                 'false_positive':'已撤销（原检视误报）','regressed':'再次出现'}
         lines = []
         verified = {}
@@ -122,7 +122,7 @@ class Memory:
             if not proof:
                 status = "unknown"
             verified[key] = dict(status=status, evidence=proof)
-            if status in ("open", "unknown", "regressed"):
+            if status in ("open", "unknown", "regressed", "partially_fixed"):
                 active[key] = updated.get(key, issue) if status == "open" else issue
             else:
                 archive[key] = dict(status=status, issue=issue)
@@ -168,6 +168,10 @@ class Memory:
                            partial=bool(partial),mode=data.get('command'), open=active, checks=verified, rebuilt=self.rebuilt)
         if current_risks:
             self.result["risks"]=current_risks
+        first = dict(previous.get("first_seen", {}))
+        for key in ids.values():
+            first[key] = data["head"]
+        self.result["first_seen"] = first
         self.result["signatures"]=signatures
         self.result["matched_anchors"]={k:a for k,(_,a) in answer.get("matched",{}).items()}
         if self.fresh or previous.get('work_id'):

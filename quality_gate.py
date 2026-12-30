@@ -85,6 +85,64 @@ def challenge_result(f, check, packet):
     return check
 
 
+def related_tests(text, anchor, files):
+    """Find candidate test moves across paths, never treat a match as a proof."""
+    tokens = set(re.findall(r"[a-z][a-z0-9_]{3,}", (text + " " + (anchor or [""])[0]).lower()))
+    tokens -= {"tests", "test", "kernel", "input", "output"}
+    hits = []
+    for f in files:
+        if planning.module(f["path"]) != "tests":
+            continue
+        source = (f["path"] + " " + f["diff"]).lower()
+        score = sum(word in source for word in tokens)
+        if score or f.get("created"):
+            hits.append((-score, f["path"]))
+    return [p for _, p in sorted(hits)[:8]]
+
+
+def provenance(key, previous):
+    origin = previous.get("origins", {}).get(key)
+    return previous.get("first_seen", {}).get(key) or (origin[1] if origin else None)
+
+
+def reconcile_history(key, check, previous, data, packet):
+    """Current protection alone cannot prove when the defect was removed."""
+    if check["status"] not in {"fixed", "partially_fixed", "false_positive"}:
+        return check
+    original = provenance(key, previous)
+    if not re.fullmatch("[a-f0-9]{40}", packet.get("head", "")) and "chain" not in check:
+        return check  # pre-upgrade offline record
+    current = data["head"]
+    citations = proof(check, packet)
+    outcome = check["status"]
+    states = []
+    read = data.get("_original_line")
+    for row in citations:
+        path, code = row["path"], row["code"].strip()
+        if not original:
+            continue
+        if original == current:
+            states.append(True)
+        elif read:
+            present = read(path, original, code)
+            if present is not None:
+                states.append(present)
+                continue
+            # A new test file may have no original blob. Only a complete
+            # prior manifest on the identical base can prove its addition.
+            if (previous.get("head") == original and previous.get("diff_hashes")
+                    and previous.get("base") and previous["base"] == data.get("snapshot", {}).get("base")
+                    and path not in previous["diff_hashes"] and any(
+                        f["path"] == path and f.get("created") for f in data["files"])):
+                states.append(False)
+    if citations and len(citations) == len(check.get("citations", [])):
+        if outcome == "false_positive" and len(states) == len(citations) and all(states):
+            return check
+        if outcome != "false_positive" and False in states:
+            return check
+    return dict(check, status="unknown", evidence="无法证明修复发生在原检视之后或保护逻辑原已存在")
+
+
 def conflict(check):
     text = check.get("evidence", "")
     return (
@@ -118,7 +176,7 @@ def grade(answer, refs, checks, blocked, known=None):
             ident = refs.get(
                 key,
                 key
-                if key in checks and checks[key]["status"] in ("open", "regressed")
+                if key in checks and checks[key]["status"] in ("open", "regressed", "partially_fixed")
                 else None,
             )
             distinct.add(ident or key)
@@ -243,12 +301,15 @@ def apply(
                 not c
                 or conflict(c)
                 or c["status"] in CLOSED
-                or c["status"] == "regressed"
+                or c["status"] in ("regressed", "partially_fixed")
                 or (
                     c["status"] in ("unknown", "open") and re.search(r"\bP[01]\b", text)
                 )
             ):
-                challenge[key] = {"prior_issue": text}
+                challenge[key] = {"prior_issue": text, "origin_head": provenance(key, previous),
+                                  "original_anchor": previous.get("anchors", {}).get(key),
+                                  "test_candidates": related_tests(text, previous.get("anchors", {}).get(key),
+                                                                   data.get("files", []))}
     paths = {x["path"] for x in data.get("files", [])}
     index = {x["path"]: inline.additions(x["diff"]) for x in data.get("files", [])}
     hunks = {}
@@ -432,7 +493,7 @@ def apply(
                         status=initial["status"], evidence=initial["evidence"]
                     ),
                 )
-            history[key] = c
+            history[key] = reconcile_history(key, c, previous, data, packet)
         c = history.setdefault(
             key, dict(id=key, status="unknown", evidence="缺少复核证据")
         )
@@ -462,6 +523,8 @@ def apply(
         if decisions.get(candidate_id(idx)) in ("insufficient", "unverified_path")
         and f["severity"] in ("P0", "P1")
     ]
+    if any(c["status"] == "unknown" and c.get("chain") for c in history.values()):
+        pending.append("历史问题证据或归因尚未核实")
     if any(k in challenge and k not in verdicts for k in old):
         pending.append(failure)
     elif any(c.get("initial") for c in history.values()):
@@ -607,7 +670,7 @@ def apply(
             row["refs"] = [display.get(ref, ref) for ref in row["refs"]]
         if (
             not kept
-            and not any(c["status"] in ("open", "regressed") for c in history.values())
+            and not any(c["status"] in ("open", "regressed", "partially_fixed") for c in history.values())
             and answer.get("recommendation") in ("建议暂缓合入", "建议修改后复检")
         ):
             answer["recommendation"] = "需人工确认"

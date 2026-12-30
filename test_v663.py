@@ -94,8 +94,9 @@ class Budget(TestCase):
         self.assertGreater(stats["modules_skipped_budget"], 0)
         self.assertTrue(stats["session_rotated"])
         self.assertEqual(memory.sid, sid)
-        self.assertEqual(text.count("已修复"), 7)
-        self.assertFalse(memory.result["open"])
+        # The invocation succeeded, but legacy history has no original revision proof.
+        self.assertEqual(text.count("待核实"), 7)
+        self.assertEqual(set(memory.result["open"]), set(keys))
 
     def test_limits(self):
         stats = dict(calls=1, max_model_calls=3, token_budget=350000)

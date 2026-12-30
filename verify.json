@@ -28,6 +28,7 @@
             "enum": [
               "open",
               "fixed",
+              "partially_fixed",
               "false_positive",
               "obsolete",
               "unknown",

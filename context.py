@@ -644,6 +644,17 @@ def collect(repo, data, opts, old, related):
 
     data["_supplement"] = supplement
 
+    def original_line(path, ref, code):
+        # Only compare the host-selected original revision and a current,
+        # verified citation. Share the task's existing source read limit.
+        prior = load(path, ref)
+        if prior is None:
+            return None
+        return any(line.strip() == code.strip() for line in source_budget.physical_lines(prior))
+
+    if old.get("open"):
+        data["_original_line"] = original_line
+
     attempted = {('head', p) for p, group in planned.items() if group}
     # Historical anchors and changed hunks supply line numbers even without a symbol name.
     locations = {a[0]: a[1] for a in old.get("anchors", {}).values() if len(a) > 1}
