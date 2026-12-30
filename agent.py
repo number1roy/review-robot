@@ -228,6 +228,8 @@ def render(answer, partial, data=None):
             gaps.append(f"- 有 {data['skipped']} 个文件未能读取。")
     if points is None and answer.get('_source_gap'):
         gaps.append('- '+answer['_source_gap'])
+    if points is None and answer.get("gap") and data and data.get("_unread_files"):
+        gaps.append("- " + answer["gap"])
     if points is None and not gaps:
         gaps.append('- '+(answer.get('gap') or '关键证据不足，无法确定总分。'))
     if gaps:
@@ -311,6 +313,8 @@ def review(data, path='auto'):
     if incremental:
         previous=dict(open=delta.scope(previous,data['files']))
         previous['round']=memory.previous.get('round',0)
+    if memory and not memory.fresh and memory.previous.get("manual"):
+        previous["corrections"] = memory.previous["manual"]
     prompt = rules + """
 宿主执行约束：这是本地受限静态 PR 检视，不可使用工具、执行代码、读文件或联网。
 不使用 MCP、Direct、知识回传、外部评论。只对选中的算子变更使用随附的 ascend-op-review 规则，复用主检视证据，专项发现纳入第二轮，统一评分。
@@ -445,6 +449,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if scope['status'] in ('mismatch','incomplete','unconfirmed') and not data.get('skipped'):
         answer.update(partial=True,gap='变更清单与文件数量不一致，尚未确认全部差异。')
     if packet.get('unread_files'):
+        data['_unread_files'] = len(packet['unread_files'])
         answer.update(partial=True,gap=f"输入预算不足，{len(packet['unread_files'])} 个文件未覆盖。")
     if data.get('focused'):
         answer.update(partial=True,gap='本轮仅聚焦复检。',recommendation='需人工确认')

@@ -171,6 +171,8 @@ class Memory:
         first = dict(previous.get("first_seen", {}))
         for key in ids.values():
             first[key] = data["head"]
+        if previous.get("manual"):
+            self.result["manual"] = previous["manual"]
         self.result["first_seen"] = first
         categories = dict(previous.get("categories", {}))
         categories.update({ids[i]: name for i,name in answer.get("categories", {}).items() if i in ids})

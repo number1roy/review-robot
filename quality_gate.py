@@ -422,6 +422,15 @@ def apply(
                 match = legacy
         if not match:
             match = historical_match(f, sig, previous, old, data["files"])
+        manual = previous.get("manual", {}).get(match, {})
+        if (manual.get("status") == "false_positive" and manual.get("head") == data.get("head")
+                and manual.get("base") == data.get("snapshot", {}).get("base")):
+            decisions[key] = "manual_false_positive"
+            challenge.pop(key, None)
+            roots.pop(root, None)
+            continue
+        if manual and manual.get("status") == "false_positive":
+            challenge[key] = dict(f, prior_counterexample=manual["evidence"])
         result = None
         if f["verification"] != "none":
             try:
@@ -700,6 +709,8 @@ def apply(
         }
         for key in sorted(protected.values()):
             v = verdicts.get(key)
+            if decisions[key] == "manual_false_positive":
+                continue
             if decisions[key] == "refuted" and v and not conflict(v):
                 continue
             if not v or v["status"] != "open" or conflict(v) or key not in refs:

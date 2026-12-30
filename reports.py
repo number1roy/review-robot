@@ -28,7 +28,7 @@ def fingerprint(kind,head,meta):
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'revisions.py',ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
@@ -53,7 +53,7 @@ def cached(db,key,n,kind,fp):
         return None
     artifact = json.loads(row[0])
     # Keep incomplete reports for audit, but allow the next command to recover.
-    if kind == 'score' and (artifact.get('points') is None or
+    if kind == 'score' and not artifact.get('manual') and (artifact.get('points') is None or
                             any(r['value']=='unknown' for r in artifact['rows'])):
         return None
     return artifact
