@@ -372,6 +372,11 @@ def collect(repo, data, opts, old, related):
     ]
     changes = {f["path"]: f for f in data["files"]}
     choices = list(dict.fromkeys(history + source_budget.rank(data["files"], history)))
+    # A complete creation already travels in the diff of a large review.
+    if len(choices) > opts["max_context_files"]:
+        choices = [p for p in choices if p in history or not (
+            changes[p].get("created") and source_budget.creation(changes[p])
+            or changes[p].get("deleted") and not source_budget.critical(changes[p]))]
     index, complete = tree(repo, data["head"])
     if not complete and not getattr(repo, "github", False) and len(index) >= 100:
         try:
@@ -453,6 +458,28 @@ def collect(repo, data, opts, old, related):
             budget["reused"] += 1
         return sources[p, ref]
 
+    # Spend held reads on pinned critical sources before speculative probes.
+    moves = sum(bool(f.get("previous_path")) and f["diff"] == "The file is empty"
+                for f in changes.values())
+    release = min(held, max(0, len(data["_critical"]) + moves - count))
+    if len(data["_critical"]) + moves > count + held:
+        release = 0
+    count += release
+    held -= release
+    budget["recovered_reads"] = release
+    # Only a byte-identical move has no implementation delta. A provider
+    # placeholder alone is not sufficient proof.
+    for p in list(data["_critical"]):
+        f = changes[p]
+        prior = f.get("previous_path")
+        if (prior and f["diff"] == "The file is empty" and meta.get("merge_base")
+                and p not in history and count > len(data["_critical"])):
+            current = load(p, data["head"])
+            if current and current == load(prior, meta["merge_base"]):
+                ctx.setdefault("verified_moves", {})[p] = prior
+                data["_critical"].remove(p)
+                choices.remove(p)
+
     if data.get("command") != "incremental" and not data.get("focused") and left >= 300:
         # Keep reads for changed files when resolving external references.
         protected = min(len(changes), count)
@@ -469,7 +496,7 @@ def collect(repo, data, opts, old, related):
     required_groups = data["_required_groups"] = []
     raw = {}
     if (not data.get("focused") and data.get("command") != "incremental"
-            and data["_critical"] and len(choices) <= count):
+            and data["_critical"] and sum((p, data["head"]) not in sources for p in data["_critical"]) <= count):
         raw = {
             p: load(p, data["head"]) for p in data["_critical"]
             if not changes[p].get("deleted") and (not complete or p in index)
@@ -703,7 +730,7 @@ def collect(repo, data, opts, old, related):
         for p in sorted(deferred, key=lambda p: p not in critical and p not in history):
             add(p, "head")
         budget.update(
-            recovered_reads=max(0, release - count),
+            recovered_reads=budget["recovered_reads"] + max(0, release - count),
             recovered_chars=budget["recovered_chars"] + max(0, chars - left),
         )
     for p in history:

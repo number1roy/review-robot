@@ -422,8 +422,19 @@ gap 仅列上述事项之外、阻碍判断的关键证据，例如缺少接口�
             )
             request = prompt + json.dumps(body, ensure_ascii=False)
         if limit and len(request.encode()) > 2 * limit:
-            body["context"] = {"contracts": subset["contracts"]}
+            # Trim old copies first. Preserve whole groups for smaller units
+            # even if a single large file cannot fit this module.
+            subset.pop("before", None)
             request = prompt + json.dumps(body, ensure_ascii=False)
+            costs = {p: len(t.encode()) for p, t in subset["head"].items()}
+            for row in subset["fragments"]:
+                costs[row["path"]] = costs.get(row["path"], 0) + len(row["text"].encode())
+            for name in sorted(costs, key=costs.get, reverse=True):
+                if len(request.encode()) <= 2 * limit:
+                    break
+                subset["head"].pop(name, None)
+                subset["fragments"] = [r for r in subset["fragments"] if r["path"] != name]
+                request = prompt + json.dumps(body, ensure_ascii=False)
         if (limit and len(request.encode()) > 2 * limit) or (
             stats
             and not efficiency.available(
@@ -482,6 +493,10 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
                         trace.update(reason="final_trim", reviewed=0)
             text = encode()
         diffs = {f["path"]: f["diff"] for f in packet.get("files", [])}
+        # Previously reviewed units can leave the main packet first.
+        reviewed = {p for m in packet.get("modules", []) for p in m["paths"]}
+        if reviewed and ctx.get("head"):
+            ctx["head"] = dict(sorted(ctx["head"].items(), key=lambda item: item[0] in reviewed))
         for key in ("before", "head", "fragments"):
             if not ctx.get(key) or len(text.encode()) <= maximum:
                 continue

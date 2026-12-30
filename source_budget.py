@@ -69,6 +69,14 @@ def rank(files, history):
     ]
 
 
+def creation(f):
+    lines = f["diff"].split("\n")
+    h = inline.HEADER.match(lines[0])
+    if not h or not f.get("created") or (h[1], h[2]) != ("0", "0") or h[3] != "1":
+        return False
+    return len(inline.additions(f["diff"])) == int(h[4] or 1)
+
+
 def critical(f, historical=False):
     from planning import module
 
@@ -168,12 +176,20 @@ def python_sections(path, text, diff, limit):
                     headers[child] = (_span(node)[0], _span(node.body[0])[0] - 1)
                 continue
         units.append(node)
+    # A removed class decorator anchors to the new class header.
+    class_spans = set()
+    for start, end in headers.values():
+        if any(start <= i <= end for i in changed):
+            class_spans.add((start, end))
+            changed.difference_update(range(start, end + 1))
     owners = set()
     for node in units:
         a, b = _span(node)
         if any(i in changed for i in range(a, b + 1)):
             owners.add(node)
             changed.difference_update(range(a, b + 1))
+    # Standalone whitespace outside an AST node has no executable owner.
+    changed = {i for i in changed if i not in additions or additions[i]}
     if changed or not owners:
         return []
     names = {n.name for n in owners if isinstance(n, functions)}
@@ -199,7 +215,7 @@ def python_sections(path, text, diff, limit):
             for x in ast.walk(n)
         ):
             selected.add(n)
-    spans = {_span(n) for n in selected}
+    spans = {_span(n) for n in selected} | class_spans
     spans.update(headers[n] for n in selected if n in headers)
     rows = []
     for start, end in sorted(spans):
@@ -280,6 +296,8 @@ def audit(data, packet, module_paths):
     changed = {f["path"] for f in data["files"] if not f.get("deleted")}
     whole = {p for p, text in full.items() if text.strip()}
     whole.update(data.get("_module_full", ()))
+    reviewed = {f["path"] for f in packet.get("files", [])} | set(packet.get("module_only", []))
+    whole.update(f["path"] for f in data["files"] if f["path"] in reviewed and creation(f))
     whole.update(r["path"] for r in extra if r.get("side") == "head"
                  and r.get("fragment") is False and r.get("text", "").strip())
     expected = data.get("_required_groups", [])
@@ -453,6 +471,28 @@ def caller_contracts(files, texts, index, load, head, limit, required=None):
     return rows
 
 
+def schema_sections(path, text, diff):
+    """Only exact, complete multiline Torch m.def registrations qualify."""
+    if not path.endswith((".cpp", ".cc")):
+        return []
+    edits = inline.additions(diff)
+    if not edits or len(re.findall(r"(?m)^@@ ", diff)) != 1:
+        return []
+    lines = physical_lines(text)
+    if any(n < 1 or n > len(lines) or lines[n-1].strip() != v for n,v in edits.items()):
+        return []
+    start, end = min(edits)-1, max(edits)-1
+    while start and lines[start-1].rstrip().endswith("\\"):
+        start -= 1
+    while end+1 < len(lines) and lines[end].rstrip().endswith("\\"):
+        end += 1
+    body = "".join(lines[start:end+1])
+    if not re.fullmatch(r'\s*\w+\.def\("[^"]+"\);\s*', body):
+        return []
+    return [dict(path=path, side="head", start=start+1, text=body, structured=True,
+                 fragment=True, parts=1, first_complete=True, last_complete=True)]
+
+
 def plan(files, texts, available):
     """Keep every critical file represented before spending on full copies."""
     from planning import module
@@ -462,8 +502,9 @@ def plan(files, texts, available):
         return {}
     choices = []
     for p, raw in texts.items():
-        if raw and p.endswith((".py", ".pyi")):
-            parts = python_sections(p, raw, files[p]["diff"], available)
+        if raw:
+            parts = python_sections(p, raw, files[p]["diff"], available) or schema_sections(
+                p, raw, files[p]["diff"])
             saved = len(raw) - sum(len(r["text"]) for r in parts)
             if parts and saved > 0:
                 choices.append((module(p) != "tests", -saved, p, parts))
@@ -473,7 +514,7 @@ def plan(files, texts, available):
         size += delta
         if size <= available:
             break
-    return selected if size <= available else {}
+    return selected
 
 
 def auxiliary_groups(files, raw, cached, head, required):
