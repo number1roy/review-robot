@@ -14,7 +14,10 @@
           "id",
           "status",
           "evidence",
-          "local_relation"
+          "local_relation",
+          "chain",
+          "counterexample",
+          "citations"
         ],
         "properties": {
           "id": {
@@ -43,6 +46,43 @@
               "uncertain",
               "none"
             ]
+          },
+          "chain": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "cross_file",
+              "missing",
+              "refuted",
+              "advice",
+              "na"
+            ]
+          },
+          "counterexample": {
+            "type": "string"
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "line",
+                "code"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "code": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

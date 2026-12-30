@@ -62,6 +62,29 @@ def verify(items, packet, records, invoke, path):
     }
 
 
+def proof(check, packet):
+    """Keep only citations delivered at the reviewed revision."""
+    return [r for r in check.get("citations", []) if planning.valid_resolution(
+        dict(r, status="resolved", reason="ok", conclusion="ok"), packet)]
+
+
+def challenge_result(f, check, packet):
+    if not check or check["status"] not in ("open", "false_positive"):
+        return check
+    links = proof(check, packet)
+    paths = {r["path"] for r in links}
+    chain = check.get("chain")
+    if (not planning.coherent(check.get("counterexample", ""))
+            or chain not in (("refuted",) if check["status"] == "false_positive" else ("direct", "cross_file", "advice"))
+            or check["status"] == "open" and f["path"] and f["path"] not in paths
+            or not paths or len(links) != len(check.get("citations", []))
+            or chain == "cross_file" and len(paths) < 2):
+        return dict(check, status="unknown", evidence="调用链或反证引用不完整")
+    if chain == "advice":
+        f.update(severity="P3", category="suggestion")
+    return check
+
+
 def conflict(check):
     text = check.get("evidence", "")
     return (
@@ -339,6 +362,8 @@ def apply(
             )
             or re.search(r"\bP[01]\b", prior_text)
             or f["severity"] in opts["verify_severities"]
+            or (opts["independent_verification"] and f["severity"] == "P2"
+                and "verification_required" in f)
             or f["severity"] in ("P0", "P1")
             or f["design_conflict"]
             or f["complex"]
@@ -448,6 +473,15 @@ def apply(
     accepted_roots = {}
     for key, (f, root, sig, match, local) in candidates.items():
         v = verdicts.get(key)
+        if key in challenge and "verification_required" in f and packet.get("head"):
+            level = f["severity"]
+            v = challenge_result(f, v, packet)
+            if v:
+                verdicts[key] = v
+            if f["severity"] != level:
+                adjustments[key] = "advice:" + level + "->P3"
+            if v and v["status"] == "unknown" and level == "P2":
+                pending.append(f["path"] + " 的调用链或反证待核实")
         # A fact about syntax, a path or one example cannot decide an unrelated claim.
         relation = (v or {}).get("local_relation", "uncertain")
         conflict_local = local in ("confirmed", "refuted") and relation != "unrelated"
@@ -591,6 +625,8 @@ def apply(
     )
     data["_quality"] = dict(
         adjustments=adjustments,
+        proof_paths={k: sorted({r["path"] for r in proof(v, packet)})
+                     for k, v in verdicts.items() if v.get("citations")},
         gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},
         decisions=decisions if opts["record_suppressed_findings"] else {},
         counts=dict(Counter(s.split(":")[0] for s in decisions.values())),

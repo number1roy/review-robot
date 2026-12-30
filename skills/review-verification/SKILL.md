@@ -11,3 +11,6 @@ R 开头是历史问题，请独立给出 open/fixed/false_positive/obsolete/unk
 evidence 用简短中文提供具体位置和判定理由。数学样例、文件匹配不等于设备、流水线实际通过。
 
 local_relation 只描述同一 finding_id 的本地检查与候选必要前提之间的关系。直接检验相同契约、版本、输入和谓词填 direct。仅验证其他事实填 unrelated，例如语法有效不能否定除零，单条路径匹配不能证明 CI 成功。无法确定关联填 uncertain，无本项检查填 none。检查结果只在证明范围内有效。有冲突且无法消解时返回 unknown。R 项只判断当前事实，回归由宿主匹配已修复记录。
+
+核对合法入口→参数转换或保护→问题行→实际消费。先找能推翻意见的最强反例，如插件精度补偿、上游校验、下游修正和已有回归断言。counterexample 写明核实过的保护及为何有效或无效。只看局部表达式不能证明跨层错误。
+chain 使用 direct（单文件直接证明）、cross_file（依赖多个文件）、missing（关键链路缺失，status=unknown）、refuted（反例成立，status=false_positive）、advice（仅优化建议）、na（无关）。citations 逐字引用当前提交中已提供的新增行或 head 源码，每项 path、绝对 line、单行 code。open 必须包含问题文件的证据，跨文件还须引用相应入口或消费者。无法核实不猜测。

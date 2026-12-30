@@ -134,7 +134,8 @@ class Consistency(TestCase):
                 "review",
                 [REQUIRED],
                 ["N1"],
-                [dict(check("N1", "open"), local_relation="direct")],
+                [dict(check("N1", "open"), local_relation="direct", chain="direct",
+                      counterexample="guard absent", citations=[dict(path="kernel.py", line=3, code="bad()")])],
             )
         self.assertEqual(self.sent, [3])
 

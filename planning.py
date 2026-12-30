@@ -671,7 +671,7 @@ def valid_resolution(row, packet):
         return False
     ctx = packet.get("context", {})
     if path in ctx.get("head", {}):
-        lines = ctx["head"][path].splitlines()
+        lines = source_budget.physical_lines(ctx["head"][path])
         return line <= len(lines) and lines[line - 1].strip() == code
     for f in packet["files"]:
         if f["path"] == path and additions(f["diff"]).get(line) == code:
@@ -683,7 +683,7 @@ def valid_resolution(row, packet):
     ]
     for f in [*ctx.get("fragments", []), *contracts, *packet.get("supplement", [])]:
         if f.get("path") == path and f.get("side") == "head":
-            lines = f["text"].splitlines()
+            lines = source_budget.physical_lines(f["text"])
             i = line - f["start"]
             if i == 0 and not f.get("first_complete", True):
                 continue
