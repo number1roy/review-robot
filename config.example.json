@@ -30,8 +30,8 @@
     "fetch_related_issues": true,
     "fetch_full_files": true,
     "max_related_issues": 3,
-    "max_context_files": 10,
-    "max_extra_context_chars": 60000,
+    "max_context_files": 24,
+    "max_extra_context_chars": 120000,
     "independent_verification": true,
     "verify_severities": [
       "P0",

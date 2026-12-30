@@ -15,6 +15,54 @@ SCOPE = (
 LIMITS = "test_review_contracts.Limits."
 CASES = [
     (
+        "adjudication.py",
+        "if key in untouched:",
+        "if False:",
+        "test_post65.Followup.test_fresh_then_recheck",
+    ),
+    (
+        "context.py",
+        'elif opener == "](" or not',
+        "elif True or not",
+        "test_post65.Followup.test_1311",
+    ),
+    (
+        "context.py",
+        'side == "before" and change.get("created")',
+        "False",
+        "test_post65.Followup.test_known_absent_side",
+    ),
+    (
+        "planning.py",
+        "len(s) >= 4",
+        "len(s) >= 3",
+        "test_post65.Followup.test_mixed_dependencies",
+    ),
+    (
+        "adjudication.py",
+        'if (value == "3" and claims and packet.get("file_scope", {}).get("docs_only")',
+        'if (False',
+        "test_post65.Followup.test_deployment_claim_review",
+    ),
+    (
+        "context.py",
+        "if deferred and p not in critical and p not in history:",
+        "if False:",
+        "test_post65.Followup.test_deferred_before_optional",
+    ),
+    (
+        "source_budget.py",
+        'if not header or f.get("modified"):',
+        "if not header:",
+        "test_post65.Followup.test_modified_zero_context",
+    ),
+    (
+        "planning.py",
+        'if row.get("structured"):',
+        "if False:",
+        "test_post65.Followup.test_atomic_trim",
+    ),
+    (
         "context.py",
         "audit = audit_changes(repo, data, opts)",
         "audit = None",
@@ -242,25 +290,25 @@ CASES = [
     (
         "adjudication.py",
         'if anchor.get("version") != "historical"',
-        'if True',
+        "if True",
         "test_post64.Contracts.test_history",
     ),
     (
         "adjudication.py",
         'if value == "3" and "claims" in answer and not claims:',
-        'if False:',
+        "if False:",
         "test_post64.Contracts.test_missing_claims",
     ),
     (
         "adjudication.py",
-        'shared = refs & verified_refs',
-        'shared = set()',
+        "shared = refs & verified_refs",
+        "shared = set()",
         "test_post64.Contracts.test_duplicate",
     ),
     (
         "adjudication.py",
         'if re.fullmatch(r"[CV]\\d+", quote.strip(), re.I):',
-        'if quote == key and key in anchors:',
+        "if quote == key and key in anchors:",
         "test_post64.Contracts.test_misbound",
     ),
     (
@@ -271,9 +319,57 @@ CASES = [
     ),
     (
         "adjudication.py",
-        'and offset < pos + len(quote)',
-        'and False',
+        "and offset < pos + len(quote)",
+        "and False",
         "test_post64.Contracts.test_overlapping_relation",
+    ),
+    (
+        "context.py",
+        "release = max(0, held - 1)",
+        "release = 0",
+        "test_post65.Budget.test_reclaim_reads",
+    ),
+    (
+        "context.py",
+        "if deferred:",
+        "if False:",
+        "test_post65.Budget.test_last_read_and_last_character",
+    ),
+    (
+        "context.py",
+        "left -= remaining",
+        "left -= remaining\n    remaining = 0",
+        "test_post65.Budget.test_1289",
+    ),
+    (
+        "source_budget.py",
+        "not names.isdisjoint(_calls(n))",
+        "False",
+        "test_post65.Budget.test_structured",
+    ),
+    (
+        "source_budget.py",
+        'if all(r["parts"] == len(rows) for r in rows):',
+        "if True:",
+        "test_post65.Budget.test_structured",
+    ),
+    (
+        "planning.py",
+        'delivered.update(source_budget.supplied(body["context"]))',
+        "delivered.update(paths)",
+        "test_post65.Budget.test_module_visibility",
+    ),
+    (
+        "agent.py",
+        "source_budget.require_sources(answer,info)",
+        "pass",
+        "test_post65.Budget.test_critical",
+    ),
+    (
+        "efficiency.py",
+        "return used < budget and used + estimate <= budget",
+        "return True",
+        "test_v663.Budget.test_limits",
     ),
 ]
 

@@ -28,13 +28,9 @@ def available(stats, reserve=0, stage="", estimate=0):
     budget = stats.get("token_budget", 350000)
     reserved = stats.get("verify_reserve", 0)
     used = stats.get("input_tokens", 0) + stats.get("output_tokens", 0)
-    if stage == "verify" and reserved:
-        # A single main invocation can overshoot. Charge verification separately.
-        meter = stats.get("stages", {}).get("verify", {})
-        verified = meter.get("input_tokens", 0) + meter.get("output_tokens", 0)
-        return verified < reserved or used < budget
-    if stage in ("review", "incremental"):
-        return used < budget
+    # Reservation is part of the total, never an additional allowance.
+    if stage in ("review", "incremental", "verify"):
+        return used < budget and used + estimate <= budget
     return used + estimate < budget - reserved
 
 

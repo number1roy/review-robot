@@ -5,6 +5,7 @@ import review_context
 import efficiency
 import quality_gate
 import claim_evidence
+import source_budget
 import adjudication
 from options import options
 from verification.engine import Engine
@@ -74,7 +75,7 @@ def invoke(prompt, path, schema):
                 cmd.append(review_memory.thread_id(sid))
             cmd.append('-')
             if stats is not None:
-                if not efficiency.available(stats, stage=stage):
+                if not efficiency.available(stats, stage=stage, estimate=(len(prompt.encode())+1)//2):
                     stats['blocked_stage']=stage
                     stats['budget_reason']='calls' if stats['calls']>=stats.get('max_model_calls',10) else 'tokens'
                     raise efficiency.BudgetExceeded('model budget exhausted')
@@ -225,8 +226,8 @@ def render(answer, partial, data=None):
             gaps.extend(f"- {labels.get(k,'未覆盖')}：{v} 个文件。" for k,v in reasons.items())
         else:
             gaps.append(f"- 有 {data['skipped']} 个文件未能读取。")
-    if data and data.get('_limited') and points is not None:
-        lines.append('部分辅助材料未取到，评分仅依据已核实的变更。')
+    if points is None and answer.get('_source_gap'):
+        gaps.append('- '+answer['_source_gap'])
     if points is None and not gaps:
         gaps.append('- '+(answer.get('gap') or '关键证据不足，无法确定总分。'))
     if gaps:
@@ -238,6 +239,10 @@ def render(answer, partial, data=None):
         note = memory.record(data,answer,points,mask,partial or answer['partial'])
         memory.inline_plan = inline.bind(memory,plan)
         memory.audit = reports.audit(DIMENSIONS,ratings,memory,points,gaps,memory.ephemeral)
+        if data.get('_quality',{}).get('source_coverage'):
+            info=data['_quality']['source_coverage']
+            memory.audit['coverage']=dict(grade=data['_quality']['coverage'],critical=info['critical'],
+                covered=info['covered'],files=info['diff_read'],skipped=info['diff_missing'])
         cycle=memory.result['round']
         if note:
             lines.append(note)
@@ -343,12 +348,14 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if checks:
         packet["example_checks"]=checks
     prompt+=planning.SCOPE_RULES
+    prompt+='context.fragments 中 structured 片段是按 start 行定位的同文件声明、函数及调用关系，不代表完整文件。缺少必要调用关系时标 partial 并在 gap 明确路径。\n'
     prompt+='supplied_diffs 的路径已由其他分段或主检视提供，核对其内容后再判断。documentation_checks 只是待验证项，不视为已确认缺陷。\n'
     claim_evidence.prepare(packet,prompt,previous,opts,stats,invoke,path)
     batches=planning.groups(data.get('files',[]),opts['module_chars'],opts['max_modules'])
     modules=[]
+    delivered=set()
     if len(batches)>1 and not incremental and efficiency.available(usage.get(),len(batches)+1):
-        modules=planning.summarize(packet,batches,selected,rules,path,invoke,common_rules,stats,opts["session_input_limit"])
+        modules=planning.summarize(packet,batches,selected,rules,path,invoke,common_rules,stats,opts["session_input_limit"],delivered)
     if modules:
         packet['modules']=modules
         prompt += ('modules 是各分段候选与接口契约。结合原始差异核实每条候选、检查跨模块调用与注册、'
@@ -370,10 +377,13 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     stages=list(modules)
     needs,_=planning.gap_review(packet,answer)
     if (answer.get('partial') or needs) and not data.get('focused') and efficiency.available(stats,1,estimate=(stats or {}).get('main_estimate',0)) and data.get('_supplement') and not incremental and not data.get('skipped'):
+        data['_supplement_requested']=True
+        data['_sent_context']=packet.get('context',{})
         extra=data['_supplement'](' '.join([answer.get('gap',''),*needs]))
         # Fit the supplemental evidence into the same bounded review. Prefer
         # shorter excerpts to dropping an entire supplement near the limit.
-        free=2*limit-len(prompt.encode())-512
+        remaining_tokens=opts['token_budget']-sum((stats or {}).get(k,0) for k in ('input_tokens','output_tokens','verify_reserve'))
+        free=2*min(limit,remaining_tokens)-len(prompt.encode())-512
         while extra and len(json.dumps(extra,ensure_ascii=False).encode())>free:
             row=extra[-1]
             if len(row["text"])<=512:
@@ -381,7 +391,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
             else:
                 clipped=review_context.complete_lines(row["text"],len(row["text"])//2)
                 if clipped:
-                    extra[-1]=dict(row,text=clipped,fragment=True,last_complete=True)
+                    extra[-1]=dict(row,text=clipped,fragment=True,last_complete=True,structured=False)
                 else:
                     extra.pop()
         if extra:
@@ -418,13 +428,19 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         answer.update(partial=True,gap=f"输入预算不足，{len(packet['unread_files'])} 个文件未覆盖。")
     if data.get('focused'):
         answer.update(partial=True,gap='本轮仅聚焦复检。',recommendation='需人工确认')
-    grade=planning.coverage(data,answer,uncertain)
+    info=source_budget.audit(data,packet,delivered)
+    if info is not None:
+        info['supplement_requested']=int(bool(data.get('_supplement_requested')))
+        data['_quality']['source_coverage']=info
+        if not incremental:
+            source_budget.require_sources(answer,info)
+    grade=planning.coverage(dict(data,context=packet.get("context",{})),answer,uncertain)
+    if info is not None:
+        info['resolved']=int(info['supplemented'] and grade in ('A','B'))
     data.setdefault('_quality',{}).update(file_scope={k:v for k,v in scope.items() if k!='paths'},coverage=grade,modules=len(modules),focused=data.get('focused',False),
         supplement_chars=sum(len(s['text']) for s in packet.get('supplement',[])),
         context_chars=sum(len(r.get('text','')) for r in data.get('context',{}).get('contracts',[]))+sum(len(s['text']) for s in data.get('context',{}).get('fragments',[]))+sum(len(t) for side in ('head','before') for t in data.get('context',{}).get(side,{}).values()),
         gaps=data.get('context',{}).get('unavailable',[]))
-    if grade=='B' and not incremental:
-        data['_limited']=True
     if incremental:
         if uncertain:
             answer.update(partial=True,gap='部分算子归属待核实')

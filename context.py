@@ -1,6 +1,7 @@
 """Pinned, same-repository evidence. No URL from the PR is fetched directly."""
 
 import base64
+import source_budget
 import re
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -364,18 +365,13 @@ def collect(repo, data, opts, old, related):
     audit = audit_changes(repo, data, opts)
     if audit:
         ctx["tree_audit"] = audit
-    priority = [
-        p
-        for p in paths
-        if re.search(
-            r"(?i)(\.ya?ml$|requirements|pyproject|cmakelists|register|setup\.|\.ci/)",
-            p,
-        )
+    history = [
+        a[0]
+        for k, a in old.get("anchors", {}).items()
+        if a and k in old.get("open", {})
     ]
-    history = [a[0] for a in old.get("anchors", {}).values() if a]
-    choices = list(
-        dict.fromkeys(priority + history + sorted(paths, key=lambda p: len(p)))
-    )
+    changes = {f["path"]: f for f in data["files"]}
+    choices = list(dict.fromkeys(history + source_budget.rank(data["files"], history)))
     index, complete = tree(repo, data["head"])
     if not complete and not getattr(repo, "github", False) and len(index) >= 100:
         try:
@@ -398,8 +394,23 @@ def collect(repo, data, opts, old, related):
             if getattr(exc, "code", 0) == 429:
                 raise
     ctx["present"] = []
-    count = opts["max_context_files"]
-    left = opts["max_extra_context_chars"]
+    count, left, held, remaining = source_budget.limits(data["files"], opts)
+    budget = data["_source_budget"] = dict(
+        max_reads=count,
+        max_chars=left,
+        reserved_reads=held,
+        reserved_chars=remaining,
+        reads=0,
+        reused=0,
+        recovered_chars=0,
+        recovered_reads=0,
+    )
+    data["_critical"] = [
+        p
+        for p in choices
+        if p in changes and source_budget.critical(changes[p], p in history)
+    ]
+
     base = meta.get("merge_base") or meta.get("base")
     ctx["comparison"] = "merge_base" if meta.get("merge_base") else "target_tip_only"
 
@@ -415,12 +426,8 @@ def collect(repo, data, opts, old, related):
             agent.usage.get(),
         )
 
-    # Reserve up to three reads for unresolved contracts in large reviews.
     import review_context
 
-    large = len(paths) > 5 and count >= 6 and left >= 12000
-    held = min(3, count // 3) if large else 0
-    remaining = min(18000, left * 3 // 10) if large else 0
     count -= held
     left -= remaining
     sources = {}
@@ -435,16 +442,23 @@ def collect(repo, data, opts, old, related):
             if count < 1:
                 return None
             count -= 1
+            budget["reads"] += 1
             try:
                 sources[p, ref] = fetch(p, ref, opts["max_file_size_kb"] * 1024)
             except (OSError, KeyError, ValueError) as exc:
                 if getattr(exc, "code", 0) == 429:
                     raise
                 sources[p, ref] = None
+        else:
+            budget["reused"] += 1
         return sources[p, ref]
 
     if data.get("command") != "incremental" and not data.get("focused") and left >= 300:
+        # Keep reads for changed files when resolving external references.
+        protected = min(len(changes), count)
+        count -= protected
         rows = review_context.contracts(data, index, load, min(12000, left))
+        count += protected
         if rows:
             ctx["contracts"] = rows
             left -= sum(len(x.get("text", "")) for x in rows)
@@ -475,7 +489,7 @@ def collect(repo, data, opts, old, related):
             if len(candidates) == 1 and candidates[0] not in targets:
                 targets.append(candidates[0])
         for p in targets:
-            if count < 1 or left < 1 or len(snippets) >= 3:
+            if left < 1 or len(snippets) >= 3:
                 break
             for side, ref in (
                 ("head", data["head"]),
@@ -483,19 +497,23 @@ def collect(repo, data, opts, old, related):
             ):
                 if (
                     not ref
-                    or p in ctx[side]
-                    or count < 1
+                    or changes.get(p, {}).get("created" if side == "before" else "deleted")
+                    or p in data.get("_sent_context", ctx).get(side, {})
                     or left < 1
                     or len(snippets) >= 3
                 ):
                     continue
-                count -= 1
-                try:
-                    raw = fetch(p, ref, opts["max_file_size_kb"] * 1024)
-                except (OSError, KeyError, ValueError) as exc:
-                    if getattr(exc, "code", 0) == 429:
-                        raise
+                raw = load(p, ref)
+                if not raw:
                     continue
+                if side == "head" and p in changes:
+                    parts = source_budget.python_sections(
+                        p, raw, changes[p]["diff"], min(left, 6000)
+                    )
+                    if parts and len(snippets) + len(parts) <= 3:
+                        snippets.extend(parts)
+                        left -= sum(len(r["text"]) for r in parts)
+                        continue
                 lines = raw.splitlines(keepends=True)
                 words = set(re.findall(r"[A-Za-z_]\w{3,}", gap)) - set(
                     re.findall(r"\w+", p)
@@ -525,66 +543,106 @@ def collect(repo, data, opts, old, related):
         if hit:
             locations.setdefault(f["path"], int(hit[1]))
 
-    def add(p, side):
-        nonlocal left, count
+    def add(p, side, defer=False):
+        nonlocal left, remaining
         if not permitted(p) or (side, p) in attempted:
-            return
-        attempted.add((side, p))
-        if count < 1 or left < 1:
-            if p in paths and [side, p, "budget"] not in ctx["unavailable"]:
-                ctx["unavailable"].append([side, p, "budget"])
             return
         if side == "head" and index.get(p) in ("120000", "160000", "040000"):
             return
+        change = changes.get(p, {})
+        if (side == "before" and change.get("created")) or (
+            side == "head" and change.get("deleted")
+        ):
+            attempted.add((side, p))
+            return
         if side == "head" and complete and p not in index:
             ctx["missing"].append(p)
+            attempted.add((side, p))
             return
-        count -= 1
-        try:
-            text = fetch(
-                p,
-                data["head"] if side == "head" else base,
-                opts["max_file_size_kb"] * 1024,
-            )
-            if len(text) > left:
+        ref = data["head"] if side == "head" else base
+        can_finish = (
+            not defer and side == "head" and p in data["_critical"] and remaining
+        )
+        if (left < 1 and not can_finish) or (count < 1 and (p, ref) not in sources):
+            if not defer and p in changes:
                 ctx["unavailable"].append([side, p, "budget"])
-                if p in locations and side == "head":
-                    start = max(0, locations[p] - 16)
-                    snippet = review_context.excerpt(
-                        p, side, text.splitlines(keepends=True), start, min(left, 6000)
-                    )
-                    if snippet["text"]:
-                        ctx.setdefault("fragments", []).append(snippet)
-                        left -= len(snippet["text"])
-                return
+                attempted.add((side, p))
+            return
+        text = load(p, ref)
+        if text is not None and len(text) > left and defer:
+            return
+        # Do not keep an unused tail if it finishes a known critical file.
+        if can_finish and text and left < len(text) <= left + remaining:
+            needed = len(text) - left
+            left += needed
+            remaining -= needed
+            budget["recovered_chars"] += needed
+        attempted.add((side, p))
+        if text is None:
+            ctx["unavailable"].append([side, p, "unreadable"])
+        elif len(text) <= left:
             ctx[side][p] = text
             left -= len(text)
-        except (ValueError, KeyError, OSError) as exc:
-            if getattr(exc, "code", 0) == 429:
-                raise
-            ctx["unavailable"].append([side, p, "unreadable"])
+        else:
+            ctx["unavailable"].append([side, p, "budget"])
+            if p in locations and side == "head":
+                rows = source_budget.fragments(
+                    p, text, changes.get(p, {}).get("diff", ""), locations[p], left
+                )
+                ctx.setdefault("fragments", []).extend(rows)
+                left -= sum(len(x["text"]) for x in rows)
 
-    for p in dict.fromkeys(priority + history):
-        add(p, "head")
-    for p in dict.fromkeys(priority + history):
-        add(p, "before")
+    # Delay oversized files until the reserve can cover them. Reuse raw bytes.
+    deferred = []
+    critical = set(data["_critical"])
+    # Do not let optional documents consume the budget of a deferred implementation.
+    for p in choices:
+        if deferred and p not in critical and p not in history:
+            deferred.append(p)
+            continue
+        add(p, "head", defer=True)
+        if ("head", p) not in attempted:
+            deferred.append(p)
+    if deferred:
+        # Keep a targeted read unless the last slot can close the critical set.
+        release = max(0, held - 1)
+        pending_reads = [
+            p
+            for p in deferred
+            if p in data["_critical"] and (p, data["head"]) not in sources
+        ]
+        if held and len(pending_reads) == count + held:
+            release = held
+        chars = max(0, remaining - min(3000, remaining // 3))
+        count += release
+        left += chars
+        held -= release
+        remaining -= chars
+        for p in sorted(deferred, key=lambda p: p not in critical and p not in history):
+            add(p, "head")
+        budget.update(
+            recovered_reads=max(0, release - count),
+            recovered_chars=budget["recovered_chars"] + max(0, chars - left),
+        )
+    for p in history:
+        if count > 1 and meta.get("merge_base"):
+            add(p, "before")
     for f in data["files"]:
         # Explicit paths in added lines are direct reference candidates.
-        for target in re.findall(
-            r"(?m)^\+[^\n]*?(?:\]\(|`)([\w./-]+\.(?:py|md|yaml|json|sh))[`)]", f["diff"]
+        for opener, target in re.findall(
+            r"(?m)^\+[^\n]*?(\]\(|`)([\w./-]+\.(?:py|md|yaml|json|sh))[`)]", f["diff"]
         ):
             path = posixpath.normpath(
                 posixpath.join(posixpath.dirname(f["path"]), target)
             )
             if index.get(path) in ("100644", "100755"):
                 ctx["present"].append(path)
-            else:
+            elif opener == "](" or not f["path"].lower().endswith((".md", ".mdx", ".rst")):
+                # Code spans often describe a mounted directory or an external repository.
                 add(path, "head")
     from planning import dependencies
 
     # Read the changed side first. Use the remaining allowance for its callers and contracts.
-    for p in choices:
-        add(p, "head")
     for p in dependencies(set(paths), index):
         add(p, "head")
     for p in choices:
@@ -593,7 +651,6 @@ def collect(repo, data, opts, old, related):
             for t in tests[:1]:
                 add(t, "head")
     for p in choices:
-        add(p, "head")
         if p in ctx["head"] and p.endswith(".py"):
             imports = re.findall(
                 r"(?m)^(?:from|import) ([a-zA-Z_]\w*(?:\.\w+)*)", ctx["head"][p]
@@ -607,4 +664,5 @@ def collect(repo, data, opts, old, related):
             add(p, "before")
     count += held
     left += remaining
+    budget["initial_chars"] = budget["max_chars"] - left
     return ctx

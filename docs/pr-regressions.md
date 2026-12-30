@@ -1,6 +1,6 @@
 # MindIE-SD 检视回归
 
-运行 `python3 -m unittest test_post64 test_post63 test_post6 test_post5 test_context_repair test_review_contracts test_pr_regressions test_claim_evidence test_review_materials -v` 检查材料处理。运行 `sh scripts/ci.sh` 执行完整离线回归。现有 CI 按 `test_*.py` 自动发现这些测试，无需 GitCode 凭证、Codex 调用或生产数据库。
+运行 `python3 -m unittest test_post65 test_post64 test_post63 test_post6 test_post5 test_context_repair test_review_contracts test_pr_regressions test_claim_evidence test_review_materials -v` 检查材料处理。运行 `sh scripts/ci.sh` 执行完整离线回归。现有 CI 按 `test_*.py` 自动发现这些测试，无需 GitCode 凭证、Codex 调用或生产数据库。
 
 ## 固定案例
 
@@ -72,3 +72,16 @@ post5 重新生成了 #1110、#1302 的上下文，保留原版和重建版的�
 ## post6.4 回归
 
 运行 `python3 -m unittest test_post64 -v` 检查历史引文改标、空主张、共享编号与独立扣分、错误引用及独立验证材料。评分案例同时验证普通回复与 score 明细。新增六项故障注入，累计 46 项。
+
+## post6.5 回归
+
+运行 `python3 -m unittest test_post65 test_v663 -v`。#1289 的固定输入来自 2026-12-30 的 ef520cd6a7 和基线 8692aee569，9 份变更后源码共 76,860 字符。离线测试保留路径和长度，用合成文本与模型替身验证预留回收、分片一致性和评分门槛，不对原 PR 的正确性打分。真实材料留在本地忽略目录。另覆盖结构片段被裁剪、历史问题优先、不可读文件、预算阻断与旧配置。故障注入新增读取次数、延后读取与字符回收、直接调用者、片段完整性、实际模块输入、关键缺口和复核额度，共 54 项。
+
+## post6.5.5 回归
+
+运行 `python3 -m unittest test_post65.Followup`。离线测试通过合成差异和模拟响应验证以下行为，真实模型输出允许变化。
+
+- #1311 的 `infer.md` 不能因同名片段拉入 `infershape.cpp`。保留实际仓内链接检查，外部代码示例不能作为文件缺失证据。新增文档无需读取创建前的版本。
+- fresh 未重新发现的旧意见不参与本轮结论，下一次 recheck 仍能用原编号关闭。部署指南按端到端结果判断，独立复核可上调或下调声明得分。
+- #1289 中短文件名 `moe.py` 不应匹配任意包含 moe 的文件，保留同名实现和配对测试。关键实现需要预留的预算不能被可选文档抢走。
+- 新增或删除首行的零上下文差异若有平台修改标记，应继续读取完整上下文。裁剪时不保留不完整的结构片段组。

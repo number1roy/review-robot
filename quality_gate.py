@@ -388,6 +388,9 @@ def apply(
                 agent.remaining(1)
                 break
     for key in old:
+        # Fresh has no follow-up inputs. Only a current candidate can reopen a check.
+        if data.get("command") == "review fresh":
+            continue
         if key in challenge:
             initial = history.get(key)
             c = verdicts.get(key, dict(id=key, status="unknown", evidence=failure))

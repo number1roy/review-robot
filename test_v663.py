@@ -19,6 +19,12 @@ from test_v621 import F, check
 
 class Budget(TestCase):
     def test_large_recheck(self):
+        self.large_recheck(90000)
+
+    def test_exhausted_recheck(self):
+        self.large_recheck(651338)
+
+    def large_recheck(self, usage):
         keys = ["R1-%d" % i for i in range(1, 8)]
         previous = {"open": {k: "P2 issue" for k in keys}, "round": 1}
         memory = review_memory.Memory(
@@ -47,7 +53,7 @@ class Budget(TestCase):
                 self.assertIn("R1-7", kw["input"])
                 self.assertIn("third.py", kw["input"])
                 answer = dict(result(), followup=checks)
-                used = 651338
+                used = usage
             else:
                 self.assertEqual(schema, "verify.json")
                 self.assertIn("--ephemeral", cmd)
@@ -77,6 +83,12 @@ class Budget(TestCase):
         )
         with patch("agent.subprocess.run", cli), patch("agent.skill", return_value=""):
             text = agent.review(data, "/usr/bin/true")
+        if usage > stats["token_budget"]:
+            self.assertEqual(calls[-1],"schema.json")
+            self.assertEqual(stats["blocked_stage"],"verify")
+            self.assertIn("暂不评分",text)
+            self.assertEqual(len(memory.result["open"]),7)
+            return
         self.assertEqual(calls[-2:], ["schema.json", "verify.json"])
         self.assertEqual(stats["stages"]["verify"]["calls"], 1)
         self.assertGreater(stats["modules_skipped_budget"], 0)
@@ -91,10 +103,11 @@ class Budget(TestCase):
         small = stats["verify_reserve"]
         efficiency.allocate(stats, 150000, 7)
         self.assertGreater(stats["verify_reserve"], small)
-        stats.update(input_tokens=900000)
+        stats.update(input_tokens=300000)
         self.assertFalse(efficiency.available(stats, stage="supplement"))
         self.assertTrue(efficiency.available(stats, stage="verify"))
-        stats["stages"] = {"verify": dict(input_tokens=stats["verify_reserve"])}
+        self.assertFalse(efficiency.available(stats, stage="verify", estimate=50001))
+        stats.update(input_tokens=900000)
         self.assertFalse(efficiency.available(stats, stage="verify"))
         stats.update(calls=3, input_tokens=0)
         self.assertFalse(efficiency.available(stats, stage="verify"))

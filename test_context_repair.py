@@ -291,7 +291,7 @@ class EffectiveContext(TestCase):
             patch.object(context, "read", return_value="abc\n" * 2000) as read,
         ):
             ctx = context.collect(
-                Mock(), d, dict(options(), cache_context=False), {}, []
+                Mock(), d, dict(options(), cache_context=False, max_context_files=10, max_extra_context_chars=60000), {}, []
             )
             extra = d["_supplement"]("lib/core.py")
             self.assertTrue(extra)

@@ -12,6 +12,7 @@ def aggregate(db, version=None):
     prs = set()
     validators = {}
     grades = Counter()
+    source = Counter()
     latency = []
     versions = Counter()
     stages = {}
@@ -49,6 +50,26 @@ def aggregate(db, version=None):
             stats["full_scores"] += int(state.get("score") is not None)
         if a.get("coverage"):
             grades[a["coverage"]] += 1
+        info = a.get("source_coverage")
+        if info and mode != "incremental":
+            source["samples"] += 1
+            for name in (
+                "max_chars",
+                "sent_chars",
+                "reads",
+                "reused",
+                "recovered_chars",
+                "recovered_reads",
+                "critical",
+                "covered",
+                "full_files",
+                "fragments",
+                "structured",
+                "supplement_requested",
+                "supplemented",
+                "resolved",
+            ):
+                source[name] += info.get(name, 0)
         if not history:
             continue
         prs.add((repo, n))
@@ -99,6 +120,14 @@ def aggregate(db, version=None):
         counts=dict(stats),
         prs=len(prs),
         coverage=dict(grades),
+        source_coverage=dict(
+            totals=dict(source),
+            character_utilization=ratio(source["sent_chars"], source["max_chars"]),
+            critical_coverage=ratio(source["covered"], source["critical"]),
+            supplement_success=ratio(
+                source["resolved"], source["supplement_requested"]
+            ),
+        ),
         validators=validators,
         versions=dict(versions),
         stages=stages,

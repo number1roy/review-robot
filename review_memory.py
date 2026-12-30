@@ -113,6 +113,9 @@ class Memory:
             texts, _ = inline.prepare(data["files"], list(reassessed.values()))
             updated = dict(zip(reassessed, texts))
         for key, issue in old.items():
+            if self.fresh and key not in checks:
+                active[key] = issue
+                continue
             check = checks.get(key, {})
             status = check.get("status", "unknown")
             proof = check.get("evidence", "").strip()
@@ -171,7 +174,7 @@ class Memory:
             self.result['work_id']=self.directory.name
         if self.fresh:
             # A blind review cannot silently dispose of unseen historical issues.
-            self.result['untouched']=[k for k in old if verified[k]['status']=='unknown']
+            self.result['untouched']=[k for k in old if k not in verified]
         prior = None if self.fresh else previous.get('score')
         if score is not None and prior is not None and weights==previous.get('weights'):
             lines.insert(0,f'{prior} → {score}（{score-prior:+d} 分）')

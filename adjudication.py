@@ -4,11 +4,12 @@ import re
 from verification.evidence import digest
 from rules import LOCK, DEST, REVIEW_ID
 
-VERSION = "6.6.3.post6.4"
+VERSION = "6.6.3.post6.5.5"
 TYPES = ["docs", "feature", "fix", "performance", "numeric", "refactor", "other"]
 STATES = ["supported", "bounded", "material", "absent", "contradicted", "unknown"]
 RULES = """
 只对本次声明评分。文档描述已有行为，可核对源码、接口契约、示例和适用的已有验证；移动限制说明或补充已有路由条件不等于声明新增运行能力，不要求为每个参数新增设备实测。文档构建仅证明构建，不能证明数值行为。新增功能看关键路径和边界，修复看复现和回归，性能看对照、条件和统计，数值看基准、容差和特殊输入，重构看行为等价。相同根因只扣一次。
+纯部署指南的声明证据按部署结果判定。材料能对应环境、启动命令或配置路径、实际请求与可核对的产物或结果，且没有矛盾时，部署流程主张评 3。配置预设的参数说明不等于独立实测效果承诺，不因缺少源码提交号、完整配置或逐参数生效日志扣分。旧目录复用等操作错误归正确性。若明确宣称实测优化收益、精度、实际生效率或指定版本兼容，必须核对相应证据，不得以启动成功代替。
 """
 INSTRUCTIONS = """
 claims 仅列关键可验证主张，每项 claim 写主张，kind 写类型，in_scope 表示属于本次验收，version 区分 current/historical/unknown，method 写验证方式，status 写支持程度，gap 写缺口及其影响。source 用 PR（正文）、issues/编号、pulls/编号或变更文件路径；quote 逐字摘录相应正文或 diff 中能定位的短原文（最多160字符，不能定位则留空）。无主张返回空数组。没有属于本次验收的主张时声明证据必须填 NA。每项声明扣分具体说明已有证据、未支持的主张和影响。P3 的 category 对明确测试缺口用 test_gap，功能缺口用 functional_gap，一般建议用 suggestion。
@@ -261,6 +262,11 @@ def dispute(answer, packet, audit):
         or any(c["method"] for c in claims)
     ):
         return "material"
+    # For pure deployment guides use the same blind adjudicator on both sides
+    # of the 2/3 boundary. Never inherit a score from a previous fresh run.
+    if (value == "3" and claims and packet.get("file_scope", {}).get("docs_only")
+            and re.search(r"部署|\bdeploy(?:ment|ing)?\b", packet.get("snapshot", {}).get("title") or "", re.I)):
+        return "documentation"
     if value in ("1", "2") and "claims" in answer:
         files = packet.get("files", [])
         if packet.get("file_scope", {}).get("docs_only") or (
@@ -364,7 +370,10 @@ def risk(f):
 def decide(findings, record, previous, partial):
     risks = {}
     unknown = False
+    untouched = set(record.get("untouched", ())) if record.get("mode") == "review fresh" else set()
     for key, text in record.get("open", {}).items():
+        if key in untouched:
+            continue
         check = record.get("checks", {}).get(key, {})
         if check.get("status") == "unknown":
             unknown = True

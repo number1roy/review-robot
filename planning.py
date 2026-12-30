@@ -2,6 +2,7 @@
 
 import ast
 import inline
+import source_budget
 import json
 import re
 from pathlib import PurePosixPath
@@ -46,6 +47,19 @@ def select(rows, expected, size, count):
             reason = "budget"
         else:
             files.append(dict(path=path, diff=patch))
+            # With zero context a top-of-file edit looks like a whole-file diff.
+            status = row.get("status")
+            if status == "added" or any(src.get("new_file") is True for src in (row, metadata)):
+                files[-1]["created"] = True
+            elif status in ("removed", "deleted") or any(
+                src.get("deleted_file") is True for src in (row, metadata)
+            ):
+                files[-1]["deleted"] = True
+            elif status in ("modified", "renamed", "changed") or any(
+                src.get("new_file") is False and src.get("deleted_file") is False
+                for src in (row, metadata)
+            ):
+                files[-1]["modified"] = True
             if isinstance(previous, str) and previous and previous != path:
                 files[-1]["previous_path"] = previous
             remaining -= len(patch)
@@ -86,8 +100,13 @@ def groups(files, size, count):
 
 def dependencies(paths, index):
     """Rank nearby declarations, callers, guards, tests and bindings for changed units."""
-    stems = {PurePosixPath(p).stem.lower() for p in paths}
-    dirs = {str(PurePosixPath(p).parent) for p in paths}
+    # Documentation uses explicit links and contracts, never fuzzy source discovery.
+    code = [p for p in paths if not p.lower().endswith((".md", ".mdx", ".rst"))
+            and module(p) != "docs"]
+    if not code:
+        return []
+    stems = {PurePosixPath(p).stem.lower() for p in code}
+    dirs = {str(PurePosixPath(p).parent) for p in code}
     ranked = []
     for path, mode in index.items():
         if mode not in ("100644", "100755") or path in paths:
@@ -105,7 +124,11 @@ def dependencies(paths, index):
         ):
             continue
         name = item.stem.lower()
-        if name in stems or any(len(s) > 2 and s in name for s in stems):
+        if name in stems or any(
+            name in (f"test_{s}", f"{s}_test")
+            or len(s) >= 4 and f"_{s}_" in f"_{name}_"
+            for s in stems
+        ):
             ranked.append((0, path))
         elif str(item.parent) in dirs and re.search(
             "guard|valid|check|dispatch|binding|register|tiling|config|caller|wrapper|launch",
@@ -301,6 +324,7 @@ def summarize(
     common_rules=None,
     stats=None,
     limit=None,
+    delivered=None,
 ):
     import efficiency
 
@@ -321,6 +345,9 @@ def summarize(
             s: {p: t for p, t in ctx.get(s, {}).items() if p in paths}
             for s in ("head", "before")
         }
+        subset["fragments"] = [
+            row for row in ctx.get("fragments", []) if row["path"] in paths
+        ]
         subset["contracts"] = [
             row
             for row in ctx.get("contracts", [])
@@ -408,6 +435,8 @@ gap 仅列上述事项之外、阻碍判断的关键证据，例如缺少接口�
                 stats["modules_skipped_budget"] = len(batches) - len(summaries)
             break
         result = invoke(request, path, "module.json")
+        if delivered is not None:
+            delivered.update(source_budget.supplied(body["context"]))
         summaries.append(dict(result, paths=sorted(paths)))
     reconcile_modules(summaries, scope)
     return summaries
@@ -449,6 +478,7 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
                     if not trace["required"] and trace["chars"]:
                         trace.update(reason="final_trim", reviewed=0)
             text = encode()
+        diffs = {f["path"]: f["diff"] for f in packet.get("files", [])}
         for key in ("before", "head", "fragments"):
             if not ctx.get(key) or len(text.encode()) <= maximum:
                 continue
@@ -456,9 +486,23 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats):
             ctx["omitted_context"].append(key)
             while ctx[key] and len(text.encode()) > maximum:
                 if isinstance(ctx[key], dict):
-                    ctx[key].popitem()
+                    path, raw = ctx[key].popitem()
+                    if key == "head" and path in diffs and len(raw) > 1500:
+                        parts = source_budget.python_sections(
+                            path, raw, diffs[path], len(raw) // 2
+                        )
+                        if parts and len(
+                            json.dumps(parts, ensure_ascii=False).encode()
+                        ) < len(raw.encode()):
+                            ctx["fragments"] = [*ctx.get("fragments", []), *parts]
                 else:
-                    ctx[key].pop()
+                    row = ctx[key].pop()
+                    # A partial structured group cannot establish coverage and
+                    # wastes room that could preserve the preceding file.
+                    if row.get("structured"):
+                        ctx[key] = [part for part in ctx[key] if not (
+                            part.get("structured") and part["path"] == row["path"]
+                        )]
                 text = encode()
     if len(text.encode()) > maximum and packet.get("context", {}).get("contracts"):
         ctx = packet["context"]
@@ -536,8 +580,11 @@ def coverage(data, answer, uncertain):
     ):
         return "C"
     ctx = data.get("context", {})
-    if ctx.get("unavailable") or any(
-        x.get("unavailable") for x in ctx.get("related", [])
+    if (
+        ctx.get("unavailable")
+        or ctx.get("omitted_context")
+        or ctx.get("missing")
+        or any(x.get("unavailable") for x in ctx.get("related", []))
     ):
         return "B"
     return "A"

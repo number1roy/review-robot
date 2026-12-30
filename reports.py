@@ -28,7 +28,7 @@ def fingerprint(kind,head,meta):
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
@@ -148,6 +148,12 @@ def score(db,key,n,report,fp):
     total='暂不评分' if points is None else f'{points}/100'
     table.append(f'| **综合** | {weight}% 适用 | | **{total}** | {100-points if points is not None else "—"} |')
     lines=['\n'.join(table)]
+    scope=report.get('coverage')
+    if scope:
+        summary=f"覆盖等级 {scope['grade']} · 已读差异 {scope['files']}/{scope['files']+scope['skipped']}"
+        if scope['critical']:
+            summary+=f" · 关键源码 {scope['covered']}/{scope['critical']}"
+        lines.append(summary)
     if weight!=100:
         lines.append('按适用项权重折算为百分制。')
     if report['gaps']:
