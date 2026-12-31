@@ -315,6 +315,8 @@ def review(data, path='auto'):
         previous={}
     else:
         previous={k:previous[k] for k in ('round','head','open','anchors') if k in previous}
+    if sync and "anchors" in previous:
+        previous["anchors"] = {k:v for k,v in previous["anchors"].items() if k in previous.get("open", {})}
     if incremental:
         previous=dict(open=delta.scope(previous,data['files']))
         previous['round']=memory.previous.get('round',0)

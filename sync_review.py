@@ -118,6 +118,18 @@ def detect(db_path, repo, n, meta, head, skipped):
         return None
 
 
+def resume_pending(db, repo, pr, head, base, materials, policy):
+    """A partial restart supersedes deduplication, not the last valid baseline."""
+    row = db.execute("""SELECT baseline, artifact FROM tasks
+        WHERE repo=? AND pr=? AND sha=? AND base IS ? AND materials=? AND review_policy=?
+        AND status='done' AND cmd IN ('review','recheck','review fresh')
+        ORDER BY completed DESC,rowid DESC LIMIT 1""",
+        (repo, pr, head, base, materials, policy)).fetchone()
+    if not row or row[0] != 0 or not row[1]:
+        return False
+    return bool(json.loads(row[1]).get("integration"))
+
+
 def partition_history(db, data, plan, memory):
     """Keep inherited issues recoverable without submitting them for deductions."""
     prior = memory.previous
@@ -255,15 +267,24 @@ def run_batches(data, packet, opts, stats, invoke, path, rules, route, operator_
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS sync_batches(
             scope TEXT, batch TEXT, result TEXT NOT NULL, PRIMARY KEY(scope,batch))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS sync_rotation(
+            scope TEXT PRIMARY KEY, next_index INTEGER NOT NULL)""")
         if data["command"] == "review fresh":
             db.execute("DELETE FROM sync_batches WHERE scope=?", (key,))
+            db.execute("DELETE FROM sync_rotation WHERE scope=?", (key,))
+    cursor = db.execute("SELECT next_index FROM sync_rotation WHERE scope=?", (key,)).fetchone()
+    start = cursor[0] if cursor else 0
     cached = dict(db.execute("SELECT batch,result FROM sync_batches WHERE scope=?", (key,)))
     required = Counter(f["path"] for group in groups for f in group)
     seen = Counter()
-    modules = []
     count = 0
     deferred = Counter()
-    for group in groups:
+    # Rotate attempts independently of completion. Keep synthesis order
+    # deterministic even if a previous route or input repeatedly failed.
+    completed = {}
+    for offset in range(len(groups)):
+        index = (start + offset) % len(groups)
+        group = groups[index]
         token = digest(group)
         if token in cached:
             row = json.loads(cached[token])
@@ -274,6 +295,9 @@ def run_batches(data, packet, opts, stats, invoke, path, rules, route, operator_
                 deferred['budget'] += 1
                 continue
             count += 1
+            with db:
+                db.execute("INSERT OR REPLACE INTO sync_rotation VALUES(?,?)",
+                           (key, (index + 1) % len(groups)))
             try:
                 chosen, topics, uncertain = route(dict(data, files=group), path)
                 if uncertain:
@@ -296,8 +320,9 @@ def run_batches(data, packet, opts, stats, invoke, path, rules, route, operator_
                 deferred['budget'] += 1
                 count = opts['max_modules']
                 continue
-        modules.append(row)
+        completed[index] = row
         seen.update(f["path"] for f in group)
+    modules = [completed[i] for i in sorted(completed)]
     done = {p for p in required if seen[p] == required[p]}
     counts = {}
     for f in data["files"]:

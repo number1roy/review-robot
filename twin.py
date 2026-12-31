@@ -307,7 +307,7 @@ class Twin:
                 AND (baseline=1 OR (baseline IS NULL AND cmd!='review fresh' AND review_json IS NOT NULL))
                 AND base IS ? AND materials=? AND review_policy=? AND answer NOT LIKE '%未获取到可读差异%' LIMIT 1""",
                 (repo.key,n,head,base,materials,policy)).fetchone()
-            if prior:
+            if prior and not sync_review.resume_pending(self.db, repo.key, n, head, base, materials, policy):
                 if not self.opts['reply_duplicate']:
                     return 'duplicate'
                 duplicate=True

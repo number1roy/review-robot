@@ -105,6 +105,29 @@ class Integration(TestCase):
         sync.restore_history(self.plan,memory)
         self.assertEqual(memory.result["open"],{"R1-2":"upstream"})
 
+    def test_partial_fresh_can_resume_after_full_review(self):
+        import twin
+        repo = self.repo
+        repo.head.return_value = self.head
+        repo.snapshot = self.meta
+        bot = self.db
+        bot.publish = True
+        policy = twin.digest([twin.VERSION,agent.REVIEW_ID,twin.rules.LOCK["commit"],bot.opts])
+        for i, (cmd, baseline) in enumerate([("review",1), ("review fresh",0)]):
+            bot.db.execute("""INSERT INTO tasks(repo,task_id,pr,sha,base,materials,review_policy,
+                cmd,status,answer,baseline,completed,artifact_kind,artifact)
+                VALUES(?,?,1,?,?,?, ?,?,'done','ok',?,?,'score',?)""",
+                (repo.key,str(i),self.head,self.base,"fp",policy,cmd,baseline,i,
+                 json.dumps({"integration":{"files":i+1,"total":3}})))
+        for cid in ("new","again"):
+            bot.db.execute("INSERT INTO tasks(repo,task_id,pr,cmd) VALUES(?,?,1,'review')",(repo.key,cid))
+        with patch("events.current",return_value=True), patch.object(bot,"materials",return_value=("fp",[])), \
+             patch.object(bot,"generate",return_value=("progress",None,False,None,None,None)) as generate:
+            self.assertEqual(bot.perform(repo,"new",1,"review",None,None),"done")
+            generate.assert_called_once()
+            bot.db.execute("UPDATE tasks SET baseline=1 WHERE task_id='1'")
+            self.assertEqual(bot.perform(repo,"again",1,"review",None,None),"duplicate")
+
     def test_twin(self):
         def invoke(prompt,path,schema):
             body = json.loads(prompt.splitlines()[-1])
@@ -158,6 +181,21 @@ class Resume(TestCase):
                          inline.additions(body))
         self.assertEqual(sync.pieces(dict(f,diff="@@ -0,0 +1 @@\n+"+"x"*300),95),[])
         self.assertFalse(sync.pieces(dict(f,created=False),40))
+
+    def test_uncertain_route_does_not_starve_later_groups(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        files = [dict(path=p,diff="+"+"x"*65) for p in ("a.py","b.py","c.py")]
+        data = dict(_sync=dict(info={},db=db,identity=HEAD,inherited={}),files=files,command="review")
+        packet = dict(file_scope={"paths":[f["path"] for f in files]},context={})
+        def route(view, path):
+            return [],[],view["files"][0]["path"]=="a.py"
+        for _ in range(4):
+            rows = sync.run_batches(data,packet,dict(options(),module_chars=100,max_modules=1),
+                None,lambda *args:module_reply(),"auto","",route,None)
+        self.assertEqual([r["paths"] for r in rows],[["b.py"],["c.py"]])
+        self.assertEqual(data["_progress"]["deferred"],{"routing":1})
+        self.assertEqual(data["_progress"]["files"],2)
 
     def test_resume_and_refresh(self):
         db = sqlite3.connect(":memory:")
