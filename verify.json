@@ -20,7 +20,8 @@
           "citations",
           "anchor_role",
           "anchor_quote",
-          "anchor_reason"
+          "anchor_reason",
+          "comparison"
         ],
         "properties": {
           "id": {
@@ -136,6 +137,25 @@
           },
           "anchor_reason": {
             "type": "string"
+          },
+          "comparison": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "quote"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

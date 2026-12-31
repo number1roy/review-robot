@@ -155,6 +155,10 @@ def verify(items, packet, records, invoke, path):
                  "对跨文件问题逐项引用最少充分证据，每条引文均须逐字对应原文。")
     packet = dict(packet)
     sources.label(packet)
+    rule += ("comparison 只填 research 中用于分支对照的片段 id 和逐字完整单行 quote，"
+             "未用分支对照时填空数组。判断依赖目标分支时必须提供对应 base 证据。"
+             "调查意见仅是线索，若有冲突必须在 counterexample 给出排除冲突的具体证据，否则 unknown。"
+             "确认缺陷前主动检查上游保护、下游转换、等价测试和版本适用性。")
     rule += sources.RULE + (
         "G 项必须逐条检查 proposal.claims 和原始缺口，遗漏关键行为时返回 unknown。"
         "resolved 的每个子结论至少有一条 required 引文，supports 填支持的子结论编号数组（从 1 开始）。"
@@ -167,6 +171,10 @@ def verify(items, packet, records, invoke, path):
         + json.dumps(dict(items=items, pr=packet, local=records), ensure_ascii=False)
     )
     checks = invoke(prompt, path, schema)["checks"]
+    if packet.get("research") or any(c.get("comparison") for c in checks):
+        import investigation
+        for check in checks:
+            investigation.validate_comparison(check,packet)
     sources.resolve_checks(packet, checks)
     if packet.get("file_scope", {}).get("docs_only") and not packet.get("retry_sources"):
         for check in checks:
@@ -883,7 +891,7 @@ def apply(
                         "VERIFICATION_TIMEOUT" if "超时" in failure else "VERIFICATION_ERROR")
                 pending.append(failure)
             else:
-                code = errors.get(ident) or sources.outcome(item, v, packet) or "CITATION_LINE_MISMATCH"
+                code = errors.get(ident) or v.get("citation_error") or sources.outcome(item, v, packet) or "CITATION_LINE_MISMATCH"
                 if code == "SOURCE_MISSING" and v.get("status") == "unknown":
                     pending.append(ident + " 独立复核仍缺少必要证据")
                 else:

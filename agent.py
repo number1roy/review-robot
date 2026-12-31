@@ -250,6 +250,11 @@ def render(answer, partial, data=None):
         gaps.append('- '+answer['_source_gap'])
     if points is None and answer.get("gap") and data and data.get("_unread_files"):
         gaps.append("- " + answer["gap"])
+    if points is None and data and data.get("_quality",{}).get("investigation_states"):
+        import investigation
+        for status in dict.fromkeys(data["_quality"]["investigation_states"].values()):
+            if status in investigation.MESSAGES:
+                gaps.append("- "+investigation.MESSAGES[status])
     if points is None and not gaps:
         gaps.append('- '+(answer.get('gap') or '关键证据不足，无法确定总分。'))
     if gaps:
@@ -554,6 +559,9 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if modules:
         data['_quality']['module_gaps']=[dict(id=m['gap_id'],gap=m['gap']) for m in modules if 'gap_id' in m]
         data['_quality']['gap_checks']=answer.get('gap_checks',[])
+    if packet.get("research"):
+        import investigation
+        investigation.classify(packet, answer, data["_quality"])
     if scope['status'] in ('mismatch','incomplete','unconfirmed') and not data.get('skipped'):
         answer.update(partial=True,gap='变更清单与文件数量不一致，尚未确认全部差异。')
     if packet.get('unread_files'):

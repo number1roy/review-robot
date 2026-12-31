@@ -132,3 +132,22 @@ class Tools(TestCase):
             self.assertEqual(updated["partial"],issue!="valid")
             if issue=="valid":
                 self.assertIn("G1",planning.gap_review(packet,updated)[1])
+
+    def test_no_wrong_side_proof(self):
+        import investigation as inv
+        base=self.data["snapshot"]["base"]
+        src=dict(path="route.py",side="base",ref=base,id="R0.1",text="return False")
+        group=dict(status="supported",require_base=True,sources=[src])
+        p=dict(self.data,research={"G1":group})
+        for ref,quote,ok in [(base,"return False",True),(base,"return True",False),(self.data["head"],"return False",False),(base,"",False)]:
+            src["ref"]=ref
+            v=dict(id="G1",status="resolved",comparison=[dict(id="R0.1",quote=quote)] if quote else [])
+            inv.validate_comparison(v,p)
+            self.assertEqual(v["status"]=="resolved",ok)
+        group.update(status="conflict",require_base=False)
+        v=dict(id="G1",status="resolved")
+        inv.validate_comparison(v,p)
+        self.assertEqual(v["status"],"unknown")
+        q=dict(gap_verdicts=dict(G1=v))
+        inv.classify(p,{},q)
+        self.assertEqual(q["investigation_states"]["G1"],"EVIDENCE_CONFLICT")

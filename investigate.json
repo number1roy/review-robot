@@ -78,6 +78,9 @@
     },
     "reason": {
       "type": "string"
+    },
+    "depends_on_base": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -85,7 +88,8 @@
     "questions",
     "requests",
     "evidence",
-    "reason"
+    "reason",
+    "depends_on_base"
   ],
   "additionalProperties": false
 }
