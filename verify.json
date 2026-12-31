@@ -72,17 +72,33 @@
               "additionalProperties": false,
               "required": [
                 "path",
-                "line",
-                "code"
+                "evidence_id",
+                "quote",
+                "before",
+                "after",
+                "symbol",
+                "callee"
               ],
               "properties": {
                 "path": {
                   "type": "string"
                 },
-                "line": {
-                  "type": "integer"
+                "evidence_id": {
+                  "type": "string"
                 },
-                "code": {
+                "quote": {
+                  "type": "string"
+                },
+                "before": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "symbol": {
+                  "type": "string"
+                },
+                "callee": {
                   "type": "string"
                 }
               }

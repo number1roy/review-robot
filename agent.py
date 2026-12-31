@@ -4,6 +4,7 @@ import review_memory
 import review_context
 import efficiency
 import quality_gate
+import citations
 import claim_evidence
 import source_budget
 import adjudication
@@ -364,7 +365,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         prompt += '本次仅检视 since 到 head 的净变化，不评分，忽略上述评分指令。仅复核 previous.open 涉及的旧问题，其他历史问题不要重报。'
     else:
         prompt += adjudication.INSTRUCTIONS
-        prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status、conclusion 及具体依据 reason。resolved 还须给出当前版本 path、line 和逐字单行 code，引用提供的新增行或 head 源码。not_applicable 说明不适用原因，否则 unresolved，未引用代码填空串和 0。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
+        prompt += '对 modules 中每个 gap_id 在 gap_checks 中逐项返回 id、status、conclusion 及具体依据 reason。resolved 还须给出当前版本 path 和逐字单行 quote，引用提供的新增行或 head 源码。not_applicable 说明不适用原因，否则 unresolved，未引用代码填空串。无缺口返回空数组。另有缺口时在 gap 中写出所需文件路径。\n'
     if data.get('focused'):
         prompt += '聚焦复核旧问题及本次变化，仅判断提供的文件，不输出整个 PR 的合入结论。'
     prompt += quality_gate.rules()+'\n'
@@ -444,6 +445,9 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         # Keep the final claim check viable even after a large module pass.
         available = opts["token_budget"] - stats.get("input_tokens", 0) - stats.get("output_tokens", 0)
         limit = min(limit, available - min(40000, available // 4))
+    citations.label(packet)
+    if not incremental:
+        prompt += citations.RULE
     prompt=planning.fit_review(prompt,packet,previous,refs,uncertain,limit,stats,data.get("_refill"),delivered)
     if sync:
         sync_review.account(data, packet)
@@ -453,6 +457,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         if stats is not None:
             stats['session_rotated']=True
     answer=invoke(prompt,path,'incremental.json' if incremental else 'schema.json')
+    citations.resolve_main(packet, answer)
     stages=list(modules)
     for attempt in range(2):
         if sync or incremental or data.get('focused') or data.get('skipped') or not data.get('_supplement'):
@@ -479,7 +484,9 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
         reasons = [r.get('reason','') for r in answer.get('gap_checks',[])
                    if prose and r.get('status')=='unresolved']
         extra=data['_supplement'](' '.join([*missing, answer.get('gap',''),*needs,*reasons]))
-        extra=[r for r in extra if r not in packet.get('supplement',[])]
+        batch = dict(head=packet.get("head"), supplement=extra)
+        citations.label(batch)
+        extra=[r for r in batch["supplement"] if r not in packet.get('supplement',[])]
         while extra and len(json.dumps(extra,ensure_ascii=False).encode())>free:
             row=extra[-1]
             if row.get("structured"):
@@ -490,6 +497,8 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
                 clipped=review_context.complete_lines(row["text"],len(row["text"])//2)
                 if clipped:
                     extra[-1]=dict(row,text=clipped,fragment=True,last_complete=True,structured=False)
+                    if "evidence_id" in row:
+                        extra[-1]["evidence_id"] = citations.token(packet["head"], extra[-1])
                 else:
                     extra.pop()
         if not extra:
@@ -506,6 +515,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
             memory.sid = ""
             memory.rebuilt = True
         answer=invoke(prompt,path,'schema.json')
+        citations.resolve_main(packet,answer)
     if not isinstance(answer.get('findings'),list) or 'files' not in data:
         raise ValueError('invalid output')
     history=memory.previous if memory else {}

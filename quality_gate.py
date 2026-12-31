@@ -8,6 +8,7 @@ import re
 import inline
 import planning
 import adjudication
+import citations as sources
 import efficiency
 from verification.evidence import digest
 
@@ -61,7 +62,9 @@ def verification_packet(data, packet, items, limit):
         # unrelated diffs, charging the verification packet separately.
         out["supplement"] = list(packet.get("supplement", []))
         for row in data["_doc_evidence"]:
-            if row.get("ref") != packet.get("head") or row in out["supplement"]:
+            if row.get("ref") != packet.get("head") or any(
+                    (r["path"],r["start"],r["text"]) == (row["path"],row["start"],row["text"])
+                    for r in out["supplement"]):
                 continue
             cost = len(json.dumps(row, ensure_ascii=False).encode()) + 2
             if cost <= left:
@@ -126,26 +129,33 @@ def verify(items, packet, records, invoke, path):
     if any(v.get("require_citation") for v in items.values()):
         rule += ("\n对 require_citation 的 G 项，主检视措辞含歧义。逐项检查 gap 的具体契约及反证。"
                  "判断证据是否支持结论，仍有重要疑问时返回 unknown。仅独立核实充分时返回 resolved，"
-                 "在 citations 逐字引用当前源码的相关完整行和原文件绝对行号，evidence 正面说明依据。")
+                 "在 citations 逐字引用当前源码的相关完整行，evidence 正面说明依据。")
     if any(v.get("reported_line") for v in items.values()):
         rule += ("\nreported_line 为初始误报行号。独立检查修正后的 proposal 是否支持结论，"
                  "resolved 必须在 citations 中逐字引用该行，并核实整个 gap。")
     if packet.get("retry_sources"):
         rule += ("\nprevious 是上轮疑点，不是结论。结合补充源码独立复核整个 gap，不能只检查新增摘录。"
                  "仅在所有关键疑点消除后返回 resolved，逐字引用 proposal 路径的依据和 retry_sources "
-                 "所列新增片段的相关完整行（原始绝对行号）。材料不足仍返回 unknown。")
+                 "所列新增片段的相关完整行。材料不足仍返回 unknown。")
     if "contract_evidence" in packet and any(k.startswith("S") for k in items):
         schema = "contract_verify.json"
         rule += ("\n独立核实每项。S 与 N 若为同一原因、相同触发和同一修复，S 的 same_as 填对应 N 编号，"
                  "即使措辞或等级不同。其余填空串。相同行的不同触发条件分开保留。"
                  "contract_evidence 中 ref 等于 head 的正文是当前源码，start 是原文件行号。"
-                 "对跨文件问题逐项引用最少充分证据，每条引文均须逐字对应原文与绝对行号。")
+                 "对跨文件问题逐项引用最少充分证据，每条引文均须逐字对应原文。")
+    packet = dict(packet)
+    sources.label(packet)
+    rule += sources.RULE
     prompt = (
         rule
         + "\n"
         + json.dumps(dict(items=items, pr=packet, local=records), ensure_ascii=False)
     )
     checks = invoke(prompt, path, schema)["checks"]
+    if any("quote" in c for v in checks for c in v.get("citations", [])):
+        index = sources.Index(packet)
+        for v in checks:
+            v["citations"] = [index.resolve(c) for c in v.get("citations", [])]
     if packet.get("file_scope", {}).get("docs_only") and not packet.get("retry_sources"):
         for check in checks:
             item = items.get(check["id"], {})

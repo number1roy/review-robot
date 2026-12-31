@@ -312,10 +312,14 @@
           "id",
           "status",
           "path",
-          "line",
-          "code",
           "conclusion",
-          "reason"
+          "reason",
+          "evidence_id",
+          "quote",
+          "before",
+          "after",
+          "symbol",
+          "callee"
         ],
         "properties": {
           "id": {
@@ -332,16 +336,28 @@
           "path": {
             "type": "string"
           },
-          "line": {
-            "type": "integer"
-          },
-          "code": {
-            "type": "string"
-          },
           "conclusion": {
             "type": "string"
           },
           "reason": {
+            "type": "string"
+          },
+          "evidence_id": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "callee": {
             "type": "string"
           }
         }
