@@ -154,3 +154,19 @@ class Store:
                 if len(rows)>=4:
                     break
         return rows
+
+
+class RecordedStore(Store):
+    """Playback cannot fall back to live Git or the network."""
+    def __init__(self, history, data):
+        super().__init__(".",data)
+        self.saved = {tuple(item["query"]):item for item in history}
+
+    def query(self, *args):
+        item = self.saved.get(args)
+        if not item or item.get("error"):
+            raise ValueError("unrecorded source")
+        for row in item["rows"]:
+            if row["ref"] != self.refs.get(row["side"]) or not allowed(row["path"]):
+                raise ValueError("wrong snapshot")
+        return item["rows"]

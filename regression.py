@@ -22,6 +22,9 @@ def run_saved(rec, replay, cli="auto"):
         raise ValueError("需要历史增量状态，请使用完整快照")
     opts = options()
     opts.update(rec["options"])
+    if "research" in rec:
+        from evidence_tools import RecordedStore
+        d["_tools"] = RecordedStore(rec["research"], d)
     mem = review_memory.Memory(Path("."), rec.get("previous", {}) if replay else {},
                                ephemeral=True, fresh=rec.get("fresh",True) if replay else True, opts=opts)
     if replay:

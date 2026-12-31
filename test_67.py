@@ -81,3 +81,24 @@ class Tools(TestCase):
             self.store.ask("read_file","main","route.py")
         with self.assertRaises(ValueError):
             self.store.ask("shell",term="id")
+
+    def test_agent_selects_only_retrieved_rows(self):
+        from investigation import execute, publish
+        from unittest.mock import Mock
+        q = dict(tool="compare_refs",side="head",path="route.py",term="",start=1,end=0)
+        first = dict(status="search",questions=["routing"],reason="",evidence=[],requests=[q,q])
+        done = dict(first,status="supported",evidence=["R0.0","R0.1","fake"])
+        def trial(store):
+            invoke=Mock(side_effect=[first,done])
+            return execute(store,{},invoke,None,{},options.options())
+        answer,rows=trial(self.store)
+        self.assertEqual(answer["evidence"],["R0.0","R0.1"])
+        self.assertEqual(len(self.store.history),1)
+        with patch("delta.git",side_effect=AssertionError):
+            saved=et.RecordedStore(self.store.history,self.data)
+            self.assertEqual(trial(saved),(answer,rows))
+        p={}
+        publish(p,"G1",answer,rows,1000)
+        self.assertEqual(p["supplement"][0]["side"],"head")
+        self.assertEqual(p["research"]["G1"]["sources"][0]["side"],"base")
+        self.assertFalse(et.RecordedStore(self.store.history,dict(self.data,head="a"*40)).ask(**q))

@@ -87,6 +87,8 @@ def start(data, memory):
 def finish(text, data):
     rec = active.get()
     if rec is not None:
+        if data.get("_tools"):
+            rec["research"] = data["_tools"].history
         rec.update(answer=text, quality=data.get("_quality", {}))
 
 
