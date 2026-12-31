@@ -470,8 +470,9 @@ def collect(repo, data, opts, old, related):
 
     large_docs = (docs and not data["_critical"] and len(paths) > 5
                   and not data.get("focused") and data.get("command") != "incremental")
+    doc_reserve = budget["max_chars"] * (65 if len(paths) > 15 else 45) // 100
     if large_docs:
-        transfer = min(left // 4, max(0, 40000 - remaining))
+        transfer = max(0, doc_reserve - remaining)
         left -= transfer
         remaining += transfer
         budget["reserved_chars"] += transfer
@@ -504,7 +505,7 @@ def collect(repo, data, opts, old, related):
         if docs:
             protected = min(count, max(len(history), count // 4))
             if large_docs and not review_context.links(data["files"]):
-                protected = max(protected, count // 2)
+                protected = min(count, max(protected, count // 2 + int(len(paths) > 15)))
         count -= protected
         rows = review_context.contracts(data, index, load, min(24000 if docs else 12000, left))
         count += protected
@@ -514,7 +515,7 @@ def collect(repo, data, opts, old, related):
 
     if large_docs:
         # Retain capacity for named gaps rather than a second copy of the docs.
-        reserve = max(0, count - 1)
+        reserve = count
         count -= reserve
         held += reserve
         budget["reserved_reads"] += reserve
@@ -682,13 +683,32 @@ def collect(repo, data, opts, old, related):
 
     data["_supplement"] = supplement
     if docs and not data.get("focused") and data.get("command") != "incremental":
-        def document_gaps(gap):
+        def document_gaps(gap, exclude=None):
             nonlocal left
+            paths = gap_paths(index, gap)
+            if exclude is not None:
+                # The verifier may name a helper without knowing its source path.
+                names = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]{2,}", gap))
+                for (p, ref), raw in sources.items():
+                    if ref == data["head"] and raw and p.endswith(".py") and p not in paths:
+                        if names.intersection(re.findall(r"(?m)^\s*(?:async +)?(?:def|class) +(\w+)", raw)):
+                            paths.append(p)
             rows = review_context.gap_definitions(
-                index, gap, data["head"], load, gap_paths(index, gap), min(left, 36000))
+                index, gap, data["head"], load, paths, min(left, max(46000, doc_reserve - 18000)), exclude or (),
+                max_paths=min(13, max(10, count - 3)) if large_docs and exclude is None else 12)
+            if large_docs and rows and exclude is None:
+                # Documented modes can dispatch to a module, not a same-named function.
+                docs_text = "\n".join(f["diff"] for f in data["files"])
+                linked = list(review_context.mode_sources(
+                    rows, docs_text, sources, data["head"], index, load,
+                    min(18000, left - sum(len(r["text"]) for r in rows))))
+                # A byte-limited main prompt trims from the end. Keep the linked
+                # implementations ahead of lower-priority helper definitions.
+                rows = linked + rows
+                data["_doc_evidence"] = rows
             used = sum(len(row["text"]) for row in rows)
             left -= used
-            budget["gap_chars"] = used
+            budget["gap_chars"] = budget.get("gap_chars", 0) + used
             return rows
         data["_document_gaps"] = document_gaps
 
@@ -776,7 +796,7 @@ def collect(repo, data, opts, old, related):
             deferred.append(p)
     if deferred:
         # Keep a targeted read unless the last slot can close the critical set.
-        release = max(0, held - (15 if large_docs else 1))
+        release = max(0, held - (16 if large_docs else 1))
         pending_reads = [
             p
             for p in deferred
@@ -786,7 +806,7 @@ def collect(repo, data, opts, old, related):
             release = held
         chars = max(0, remaining - min(3000, remaining // 3))
         if large_docs:
-            chars = max(0, remaining - 40000)
+            chars = max(0, remaining - doc_reserve)
         count += release
         left += chars
         held -= release

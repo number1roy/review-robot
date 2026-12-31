@@ -180,12 +180,17 @@ def decision_blocks(path, raw, tree, names, limit):
             if sum(map(len, lines[start-1:end])) > 1500:
                 # A long if/elif ladder can contain small independent branches.
                 if isinstance(node, ast.If):
-                    for arm in ast.walk(node):
-                        if not isinstance(arm, ast.If) or not arm.body:
-                            continue
+                    arm = node
+                    while arm is not None:
                         a, b = arm.lineno, arm.body[-1].end_lineno
-                        if lines[a-1].lstrip().startswith("elif ") and sum(map(len, lines[a-1:b])) <= 1500:
+                        # Include the opening arm when an elif would otherwise
+                        # lose its routing condition.
+                        if (arm is not node or node.orelse and isinstance(node.orelse[0], ast.If)) and sum(
+                                map(len, lines[a-1:b])) <= 4000:
                             spans.append([a,b])
+                        branch = arm.orelse[0] if arm.orelse else None
+                        arm = (branch if isinstance(branch, ast.If)
+                               and lines[branch.lineno-1].lstrip().startswith("elif ") else None)
                 continue
             if spans and start <= spans[-1][1]+2:
                 spans[-1][1] = end
@@ -230,19 +235,109 @@ def registry_entries(tree, names):
             yield node, values
 
 
-def gap_definitions(index, gap, head, load, paths, limit):
+def mode_sources(rows, docs_text, sources, head, index, load, limit):
+    """Follow imported base classes and documented mode literals in reached code."""
+    import source_budget
+    reached = {r["path"] for r in rows}
+    words = set(re.findall(r"[a-zA-Z_][a-zA-Z_0-9]{3,}", docs_text.lower()))
+    used = set(re.findall(r'''["']([a-zA-Z_][a-zA-Z_0-9]{3,})["']''', "\n".join(r["text"] for r in rows).lower()))
+    candidates = set()
+    bases = {}
+    for path in sorted(reached):
+        raw = sources.get((path, head))
+        if not raw:
+            continue
+        try:
+            tree = ast.parse(raw)
+        except (ValueError, SyntaxError, RecursionError, OverflowError):
+            continue
+        symbols = {r.get("symbol") for r in rows if r["path"] == path}
+        parents = {b.id for node in tree.body if isinstance(node, ast.ClassDef) and node.name in symbols
+                   for b in node.bases if isinstance(b, ast.Name)}
+        for module, imp in source_budget._imports(tree, path):
+            if index.get(module) not in ("100644", "100755") or module in reached:
+                continue
+            for alias in imp.names:
+                if (alias.asname or alias.name) in parents:
+                    bases.setdefault(module, set()).add(alias.name)
+            stem = posixpath.basename(module)[:-3]
+            if stem in words and stem in used:
+                candidates.add(module)
+    for module in sorted(bases.keys() - candidates)[:1]:
+        if limit <= 0:
+            break
+        raw = load(module, head)
+        if raw:
+            for row in sections(module, raw, " ".join(sorted(bases[module])), min(limit, 8000)):
+                yield dict(row, ref=head)
+                limit -= len(row["text"])
+    for module in sorted(candidates)[:2]:
+        if limit <= 0:
+            break
+        raw = load(module, head)
+        if raw and len(raw) <= limit:
+            yield dict(path=module, ref=head, side="head", start=1, text=raw, structured=True,
+                       last_complete=True, symbol=posixpath.basename(module)[:-3])
+            limit -= len(raw)
+
+
+def fair_evidence(rows, limit, gap, exclude=()):
+    """Select complete candidates across consumers, not in source discovery order."""
+    from collections import defaultdict
+    labels = {s.lower().replace("-", "_") for s in re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{3,}", gap)}
+    groups = defaultdict(list)
+    seen = set()
+    covered = defaultdict(list)
+    for r in exclude:
+        if r.get("side") == "head" and r.get("last_complete", True):
+            covered[r["path"]].append((r["start"], r["start"] + len(r["text"].splitlines())))
+    for row, priority in rows:
+        key = row["path"], row["start"], row["text"]
+        start = row["start"]
+        end = start + len(row["text"].splitlines())
+        if key in seen or any(a <= start and end <= b for a,b in covered[row["path"]]):
+            continue
+        seen.add(key)
+        text = row["text"]
+        if row.get("scope") == "statements":
+            # A lone scalar return or setup assignment cannot prove a branch.
+            if not re.search(r"(?m)^\s*(?:if |elif |raise |except |for |while |try:|with |match |return [\w.]+\()", text):
+                continue
+            matched = any(s in text.lower() for s in labels)
+            priority = 0 if matched or "raise " in text else 2
+        groups[row["path"]].append((priority, row))
+
+    # One candidate per file per pass within a tier, with tighter budgets
+    # still allowing later small definitions to use residual space.
+    ordered = []
+    for tier in (0, 1, 2):
+        queues = [[r for p, r in candidates if p == tier] for candidates in groups.values()]
+        for i in range(max(map(len, queues), default=0)):
+            for queue in queues:
+                if i < len(queue) and len(queue[i]["text"]) <= limit:
+                    ordered.append(queue[i])
+                    limit -= len(queue[i]["text"])
+    return ordered
+
+
+def gap_definitions(index, gap, head, load, paths, limit, exclude=(), max_paths=12):
     """Resolve module requests before assembling the final prompt. Names only rank candidates."""
     import source_budget
     words = re.sub(r"[\w./-]+\.py\b", "", gap)
-    names = {n for n in re.findall(r"[A-Za-z_]\w{3,}", words) if not n.startswith("__")}
+    names = {n for n in re.findall(r"[A-Za-z_][A-Za-z_0-9]{2,}", words) if not n.startswith("__")}
     def tokens(name):
         snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
         return set(snake.replace("attn", "attention").split("_")) - {"", "get", "set"}
     keys = [tokens(n) for n in sorted(names) if "_" in n or not n.islower()][:64]
+    variants = {w for key in keys for w in key if len(w) >= 4 and not w.isalpha()}
+    targeted = any(p.endswith(".py") and not p.endswith("__init__.py") for p in paths)
+    labels = {t.lower().replace("-", "_") for t in re.findall(r"[A-Za-z]+[-_]?[vV]?\d+", gap)}
     pending = [(p, names, 0) for p in paths if p.endswith(".py")]
     ranked = []
     for p, mode in index.items():
         if not p.endswith(".py") or mode not in ("100644", "100755") or p in paths:
+            continue
+        if posixpath.basename(p).startswith("test_") and not any(n.startswith("test_") for n in names):
             continue
         stem = tokens(posixpath.basename(p)[:-3])
         score = max((len(k & stem) / len(k | stem) for k in keys if len(k & stem) >= 2), default=0)
@@ -255,16 +350,15 @@ def gap_definitions(index, gap, head, load, paths, limit):
             ranked.append((-score, p.count("/_"), p))
     pending.extend((p, names, 0) for _, _, p in sorted(ranked)[:8])
     seen, rows = set(), []
-    while pending and len(seen) < 12 and limit > 0:
+    while pending and len(seen) < max_paths and limit > 0:
         path, wanted, depth = pending.pop(0)
         if path in seen or index.get(path) not in ("100644", "100755"):
             continue
         if not depth and path not in paths:
-            found = {r["symbol"] for r in rows}
+            found = {r["symbol"] for r, _ in rows}
             stem = tokens(posixpath.basename(path)[:-3])
-            if any(tokens(n) < stem for n in found & names):
+            if any(tokens(n) <= stem for n in found & names):
                 continue
-        seen.add(path)
         if depth:
             wanted = wanted.union(*(w for p, w, level in pending if p == path and level))
         raw = load(path, head)
@@ -274,7 +368,38 @@ def gap_definitions(index, gap, head, load, paths, limit):
             tree = ast.parse(raw)
         except (ValueError, SyntaxError, RecursionError, OverflowError):
             continue
+        if not depth and path in paths:
+            # Explicit source paths may identify a class by its module name alone.
+            stem = posixpath.basename(path)[:-3].replace("_", "").lower()
+            wanted = wanted | {n.name for n in tree.body if isinstance(n, ast.ClassDef)
+                               and n.name.lower() == stem}
+        if not depth and path not in paths and not any(
+                getattr(n, "name", None) in wanted for n in tree.body):
+            # A filename match is not a binding. A later explicit import may
+            # ask this same file for a different symbol from the cache.
+            continue
+        seen.add(path)
+        if path.endswith("/__init__.py") and depth and not any(
+                getattr(n, "name", None) in wanted for n in tree.body):
+            for name in sorted(wanted):
+                binding = module_binding(raw, name)
+                if not binding or not isinstance(binding[0], ast.ImportFrom):
+                    continue
+                imp, symbol = binding
+                for module, node in source_budget._imports(tree, path):
+                    if node.lineno == imp.lineno and node.col_offset == imp.col_offset:
+                        text = "".join(raw.splitlines(True)[node.lineno-1:node.end_lineno])
+                        rows.append((dict(path=path, ref=head, side="head", start=node.lineno,
+                                          text=text, structured=True, last_complete=True, symbol=name), 0))
+                        pending.insert(0, (module, {symbol}, depth+1))
+            continue
         direct = set()
+        forwarded = {n.value.func.id for fn in tree.body
+                     if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name in wanted
+                     for n in fn.body if isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
+                     and isinstance(n.value.func, ast.Name)}
+        local_imports = {imp for node in tree.body if getattr(node, "name", None) in wanted
+                         for imp in ast.walk(node) if isinstance(imp, ast.ImportFrom)}
         for node in tree.body:
             if isinstance(node, ast.ClassDef) and node.name in wanted:
                 for fn in node.body:
@@ -289,9 +414,8 @@ def gap_definitions(index, gap, head, load, paths, limit):
             for node, values in registry_entries(tree, wanted):
                 body = "".join(raw.splitlines(True)[node.lineno-1:node.end_lineno])
                 if len(body) <= min(limit, 1200):
-                    rows.append(dict(path=path, ref=head, side="head", start=node.lineno, text=body,
-                                     fragment=True, structured=True, last_complete=True, symbol="registry"))
-                    limit -= len(body)
+                    rows.append((dict(path=path, ref=head, side="head", start=node.lineno, text=body,
+                                     fragment=True, structured=True, last_complete=True, symbol="registry"), 0))
                     registered.update(values)
         local = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         # A documented entry may delegate to a sibling before importing its consumer.
@@ -301,17 +425,42 @@ def gap_definitions(index, gap, head, load, paths, limit):
                 direct.update(filter(None, source_budget._calls(node)))
         # Follow direct imports and, for a named imported class, its helpers.
         if depth == 0 or (depth == 1 and wanted & names):
-            children = {}
+            children, priority_modules = {}, set()
+            owners = {}
+            if path in paths:
+                for cls in tree.body:
+                    if isinstance(cls, ast.ClassDef) and cls.name in wanted:
+                        for call in ast.walk(cls):
+                            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                                    and isinstance(call.func.value, ast.Name)):
+                                owners.setdefault(call.func.value.id, set()).add(call.func.attr)
             for module, imp in source_budget._imports(tree, path):
                 for item in imp.names:
                     alias = item.asname or item.name
-                    if alias in registered or alias in names or (alias in direct and alias.islower() and "_" in alias):
-                        children.setdefault(module, set()).add(item.name)
+                    target = module
+                    if module not in index and (alias in forwarded or owners and alias in direct):
+                        target = module[:-3] + "/__init__.py"
+                    if alias in owners and imp in tree.body and alias[:1].isupper():
+                        children.setdefault(target, set()).update(owners[alias])
+                        priority_modules.add(target)
+                    if alias in forwarded or imp in local_imports or (owners and alias in direct and target != module):
+                        priority_modules.add(target)
+                    if (alias in registered or alias in names or alias in forwarded
+                            or alias in direct and (imp in local_imports or alias.islower() and "_" in alias)):
+                        children.setdefault(target, set()).add(item.name)
             for module, syms in sorted(children.items(), key=lambda item: bool(item[1] & names)):
                 if module not in seen:
-                    if (syms & (names | registered) or any(s.startswith(("get_", "replace_", "_validate")) for s in syms)
+                    if (module in priority_modules or syms & (names | registered) or any(s.startswith(("get_", "replace_", "_validate")) for s in syms)
                             or any(tokens(n) <= tokens(s) and len(tokens(n)) >= 2 for s in syms for n in wanted if "_" in n)):
-                        pending.insert(0, (module, syms, depth+1))
+                        # Visit likely entry points before exhausting reads on a
+                        # single consumer's dependencies.
+                        at = 0
+                        if max_paths <= 10 and not syms & (names | registered) and not (
+                                owners and (module.endswith("/__init__.py")
+                                            or any(s in syms for methods in owners.values() for s in methods))):
+                            while at < len(pending) and not pending[at][2]:
+                                at += 1
+                        pending.insert(at, (module, syms, depth+1))
                     else:
                         pending.append((module, syms, depth+1))
         methods = {n.name for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.name in wanted
@@ -319,22 +468,62 @@ def gap_definitions(index, gap, head, load, paths, limit):
         helpers = {m for m in direct & methods if m.startswith("_") and not m.startswith("__")}
         helpers.update(name for name in direct & local
                        if name in delegates or path in paths or name.startswith(("_validate", "_resolve")))
-        for row in decision_blocks(path, raw, tree, wanted, limit):
-            rows.append(dict(row, ref=head))
-            limit -= len(row["text"])
         # Directly requested symbols take precedence over local helpers.
-        primary = sections(path, raw, " ".join(sorted(wanted)), min(12000,limit))
-        room = min(12000,limit) - sum(len(r["text"]) for r in primary)
-        extra = sections(path, raw, " ".join(sorted(helpers - wanted)), room)
+        # An explicitly named module and its requested variant need the
+        # complete route, including early exits before the selected branch.
+        exact = targeted and (path in paths or any(label in path.lower() for label in labels))
+        primary = sections(path, raw, " ".join(sorted(wanted)), min(limit, 22000 if exact else 16000))
+        selected = {row["symbol"] for row in primary}
+        # Include the constructor of a selected method and any directly
+        # delegated method on a sibling class, without matching by name alone.
+        members = {(c.name, m.name): m for c in tree.body if isinstance(c, ast.ClassDef)
+                   for m in c.body if isinstance(m, ast.FunctionDef)}
+        related = set()
+        for (owner, name), method in members.items():
+            if name not in selected or owner in selected:
+                continue
+            if owner in wanted:
+                related.add((owner, "__init__"))
+            if depth:
+                for call in ast.walk(method):
+                    if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                            and isinstance(call.func.value, ast.Name) and call.func.value.id != owner):
+                        related.add((call.func.value.id, call.func.attr))
+        for key in sorted(related & members.keys()):
+            a, b = source_budget._span(members[key])
+            body = "".join(raw.splitlines(True)[a-1:b])
+            if len(body) <= min(6000, limit):
+                rows.append((dict(path=path, ref=head, side="head", start=a, text=body,
+                                  structured=True, last_complete=True, symbol=".".join(key)), 0))
+        missing = wanted - selected
+        for row in decision_blocks(path, raw, tree, missing, 16000):
+            rows.append((dict(row, ref=head), 0))
+        extra = sections(path, raw, " ".join(sorted(helpers - wanted)), 12000)
+        unpacked = {call.value.func.id for fn in tree.body if getattr(fn, "name", None) in wanted
+                    for call in ast.walk(fn) if isinstance(call, ast.Assign)
+                    and isinstance(call.targets[0], ast.Tuple) and isinstance(call.value, ast.Call)
+                    and isinstance(call.value.func, ast.Name)}
         for row in primary + extra:
             if row in extra and any(first["start"] <= row["start"] <
                                     first["start"] + len(first["text"].splitlines()) for first in primary):
                 continue
-            if any(r["symbol"] == row["symbol"] for r in rows) and path not in paths:
-                continue
-            rows.append(dict(row, ref=head))
-            limit -= len(row["text"])
-    return rows
+            priority = 0 if exact or row["symbol"] in names or row["symbol"] in registered else 1
+            if row in extra:
+                priority = 2
+            if row["symbol"] in unpacked or (depth and row["symbol"].islower() and row["symbol"] in wanted and len(row["text"]) <= 900):
+                priority = 0
+            symbol = row["symbol"]
+            if symbol.startswith("_resolve") or (depth and tokens(symbol) & variants):
+                priority = 0
+            if "raise " in row["text"]:
+                priority = min(1, priority)
+            if depth > 1 and posixpath.basename(path)[:-3] in wanted and (
+                    symbol in wanted or "raise " in row["text"]):
+                priority = 0
+            if targeted and depth and not exact and row["text"].lstrip().startswith("class "):
+                priority = max(priority, 1)
+            rows.append((dict(row, ref=head), priority))
+    return fair_evidence(rows, limit, gap, exclude)
 
 
 def document_calls(data, index, load, limit):

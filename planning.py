@@ -545,6 +545,8 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
                         r"[A-Za-z_]\w{3,}", f["diff"]))) for f in packet["files"]}
                 for f in sorted(packet["files"], key=lambda f: (
                         f["path"] in priority, matches.get(f["path"], 0), -len(f["diff"]))):
+                    if docs and f["path"] in gap:
+                        continue
                     if f["path"] in reviewed:
                         packet["module_only"].append(f["path"])
                         packet["files"].remove(f)
@@ -770,6 +772,29 @@ def supplied_line(row, packet):
     return False
 
 
+def relocated_source(row, packet):
+    """A counting error inside one supplied definition can request an independent check."""
+    code, line = row["code"].strip(), row["line"]
+    if (type(line) != int or line < 1 or len(code) < 24 or not packet.get("head")
+            or not row["path"].endswith(".py") or supplied_line(row, packet)):
+        return None
+    hits, nearby = set(), set()
+    for part in packet.get("supplement", []):
+        if (part.get("ref") != packet["head"] or part.get("side") != "head"
+                or part.get("path") != row["path"] or not part.get("structured")):
+            continue
+        lines = source_budget.physical_lines(part["text"])
+        for n, text in enumerate(lines, part["start"]):
+            if text.strip() == code:
+                hits.add(n)
+                if part["start"] <= line < part["start"] + len(lines) and abs(n - line) <= 16:
+                    nearby.add(n)
+    if len(hits) == 1 and hits == nearby:
+        corrected = dict(row, line=next(iter(hits)))
+        if supplied_line(corrected, packet):
+            return corrected
+
+
 def gap_review(packet, answer):
     pending = []
     proposals = {}
@@ -787,6 +812,11 @@ def gap_review(packet, answer):
             # The conclusion may negate a defect rather than express uncertainty.
             # Only an independent, source-backed check may resolve this ambiguity.
             proposals[key] = dict(gap=part["gap"], proposal=rows[0], require_citation=True)
+        elif (len(rows) == 1 and packet.get("file_scope", {}).get("docs_only")
+              and rows[0].get("status") == "resolved" and coherent(rows[0]["reason"])
+              and coherent(rows[0]["conclusion"]) and (corrected := relocated_source(rows[0], packet))):
+            proposals[key] = dict(gap=part["gap"], proposal=corrected, require_citation=True,
+                                  reported_line=rows[0]["line"])
         else:
             pending.append(part["gap"])
     return pending, proposals

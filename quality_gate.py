@@ -56,6 +56,17 @@ def verification_packet(data, packet, items, limit):
     out.pop("module_only", None)
     out["omitted_for_verification"] = [f["path"] for f in data["files"]]
     left = limit - len(json.dumps(out, ensure_ascii=False).encode())
+    if data.get("_doc_evidence") and any(k.startswith("G") for k in items):
+        # The main pass may have trimmed whole definitions. Restore them before
+        # unrelated diffs, charging the verification packet separately.
+        out["supplement"] = list(packet.get("supplement", []))
+        for row in data["_doc_evidence"]:
+            if row.get("ref") != packet.get("head") or row in out["supplement"]:
+                continue
+            cost = len(json.dumps(row, ensure_ascii=False).encode()) + 2
+            if cost <= left:
+                out["supplement"].append(row)
+                left -= cost
     groups = {}
     for r in data["context"].get("fragments", []):
         groups.setdefault(r["path"], []).append(r)
@@ -110,11 +121,19 @@ def verify(items, packet, records, invoke, path):
         rule += ("\n纯文档变更须按 gap 涉及的可观察行为核实。逐条对照源码、PR 测试报告和变更文档，"
                  "同一运行时代码上的实测可支持覆盖到的行为，不能仅因缺少全部实现判为未知。"
                  "检查提交适用性、输入、实际结果和反例，不得用计划、泛泛自述或历史结果外推。"
-                 "未覆盖的关键边界或存在矛盾仍须 unknown。")
+                 "未覆盖的关键边界或存在矛盾仍须 unknown。evidence 只陈述此缺口的核实依据，"
+                 "与该缺口无关的范围说明放在 counterexample，不把静态核对写成实测。")
     if any(v.get("require_citation") for v in items.values()):
         rule += ("\n对 require_citation 的 G 项，主检视措辞含歧义。逐项检查 gap 的具体契约及反证。"
                  "判断证据是否支持结论，仍有重要疑问时返回 unknown。仅独立核实充分时返回 resolved，"
                  "在 citations 逐字引用当前源码的相关完整行和原文件绝对行号，evidence 正面说明依据。")
+    if any(v.get("reported_line") for v in items.values()):
+        rule += ("\nreported_line 为初始误报行号。独立检查修正后的 proposal 是否支持结论，"
+                 "resolved 必须在 citations 中逐字引用该行，并核实整个 gap。")
+    if packet.get("retry_sources"):
+        rule += ("\nprevious 是上轮疑点，不是结论。结合补充源码独立复核整个 gap，不能只检查新增摘录。"
+                 "仅在所有关键疑点消除后返回 resolved，逐字引用 proposal 路径的依据和 retry_sources "
+                 "所列新增片段的相关完整行（原始绝对行号）。材料不足仍返回 unknown。")
     if "contract_evidence" in packet and any(k.startswith("S") for k in items):
         schema = "contract_verify.json"
         rule += ("\n独立核实每项。S 与 N 若为同一原因、相同触发和同一修复，S 的 same_as 填对应 N 编号，"
@@ -127,6 +146,15 @@ def verify(items, packet, records, invoke, path):
         + json.dumps(dict(items=items, pr=packet, local=records), ensure_ascii=False)
     )
     checks = invoke(prompt, path, schema)["checks"]
+    if packet.get("file_scope", {}).get("docs_only") and not packet.get("retry_sources"):
+        for check in checks:
+            item = items.get(check["id"], {})
+            if ((item.get("require_citation") and not item.get("reported_line") and check["status"] == "resolved")
+                    or (check["id"].startswith("N") and check["status"] == "open")):
+                # Correct only supporting Python citations. The changed doc
+                # line and the inline comment anchor must remain untouched.
+                citations = locate_document_block(check.get("citations", []), packet)
+                check["citations"] = [planning.relocated_source(c, packet) or c for c in citations]
     if "contract_evidence" in packet:
         for check in checks:
             if check.get("status") == "open" and check["id"].startswith(("N","S")):
@@ -142,6 +170,90 @@ def verify(items, packet, records, invoke, path):
     }
 
 
+def locate_document_block(rows, packet):
+    """Correct a shared counting offset only for a unique contiguous verbatim block."""
+    import source_budget
+    result = list(rows)
+    start = 0
+    while start < len(rows):
+        end = start + 1
+        first = rows[start]
+        while (end < len(rows) and rows[end]["path"] == first["path"]
+               and rows[end]["line"] == first["line"] + end - start):
+            end += 1
+        codes = [r["code"].strip() for r in rows[start:end]]
+        if (len(codes) >= 2 and min(map(len, codes)) >= 8 and max(map(len, codes)) >= 24
+                and first["line"] > 0 and not proof(dict(citations=rows[start:end]), packet)):
+            hits = set()
+            for part in packet.get("supplement", []):
+                if (not packet.get("head") or part.get("ref") != packet["head"]
+                        or part.get("path") != first["path"] or part.get("side") != "head"):
+                    continue
+                lines = [s.strip() for s in source_budget.physical_lines(part["text"])]
+                for i, text in enumerate(lines):
+                    if text == codes[0] and lines[i:i+len(codes)] == codes:
+                        hits.add(i + part["start"])
+            if len(hits) == 1:
+                delta = hits.pop() - first["line"]
+                if abs(delta) <= 16:
+                    result[start:end] = [dict(r, line=r["line"]+delta) for r in rows[start:end]]
+        start = end
+    return result
+
+
+def retry_document_gaps(data, packet, proposals, verdicts, opts, invoke, path):
+    """One new-evidence pass. Keep the original unknown unless the new proof holds."""
+    import agent
+    stats = agent.usage.get()
+    fetch = data.get("_document_gaps")
+    reserve = max(60000, (stats or {}).get("verify_reserve", 0))
+    if not (fetch and opts.get("doc_gap_retry") and packet.get("file_scope", {}).get("docs_only")
+            and packet.get("head") and efficiency.available(stats, 1, "verify", reserve)):
+        return
+    items = {k: dict(v, previous=verdicts[k], require_citation=True)
+             for k, v in proposals.items() if verdicts.get(k, {}).get("status") == "unknown"}
+    if not items:
+        return
+    query = " ".join(v["previous"].get(field, "") for v in items.values()
+                     for field in ("evidence", "counterexample"))
+    prior = packet.get("supplement", [])
+    extra = [r for r in fetch(query, exclude=prior)
+             if r.get("ref") == packet["head"] and r.get("side") == "head" and r not in prior]
+    if not extra:
+        return
+    fresh = dict(head=packet["head"], files=[], supplement=extra)
+    # Keep the change, PR description and prior sources. Drop unrelated module summaries.
+    chosen = {v["proposal"]["path"] for v in items.values()}
+    chosen.update(c["path"] for v in items.values() for c in proof(v["previous"], packet))
+    retry = dict(packet, supplement=extra + prior, modules=[],
+                 retry_sources=[(r["path"], r["start"]) for r in extra])
+    retry["files"] = [f for f in packet["files"] if f["path"] in chosen]
+    retry["omitted_for_verification"] = list(packet.get("omitted_for_verification", [])) + [
+        f["path"] for f in packet["files"] if f["path"] not in chosen]
+    ctx = packet.get("context", {})
+    retry["context"] = dict(head={p:t for p,t in ctx.get("head", {}).items() if p in chosen},
+                            contracts=ctx.get("contracts", []),
+                            fragments=[r for r in ctx.get("fragments", []) if r["path"] in chosen])
+    if any(not planning.supplied_line(v["proposal"], retry) for v in items.values()):
+        return
+
+    def bounded(prompt, path, schema):
+        estimate = (len(prompt.encode()) + 1) // 2
+        if estimate > opts["session_input_limit"] or not efficiency.available(stats, 1, "verify", estimate + reserve):
+            return {"checks": []}
+        return invoke(prompt, path, schema)
+
+    result = verify(items, retry, [], bounded, path)
+    accepted = {}
+    for key, check in result.items():
+        if (verified_gap(items[key], check, retry)
+                and any(not planning.supplied_line(c, packet) for c in proof(check, fresh))):
+            accepted[key] = dict(check, previous=items[key]["previous"])
+    if accepted:
+        verdicts.update(accepted)
+        packet["supplement"] = retry["supplement"]
+
+
 def proof(check, packet):
     """Keep only citations delivered at the reviewed revision."""
     return [r for r in check.get("citations", []) if planning.valid_resolution(
@@ -154,6 +266,10 @@ def verified_gap(item, verdict, packet):
     if not item.get("require_citation"):
         return True
     citations = verdict.get("citations", [])
+    if item.get("reported_line") and not any(
+            c["path"] == item["proposal"]["path"] and c["line"] == item["proposal"]["line"]
+            and c["code"].strip() == item["proposal"]["code"].strip() for c in citations):
+        return False
     return bool(citations and len(proof(verdict, packet)) == len(citations)
                 and any(c["path"] == item["proposal"]["path"] for c in citations))
 
@@ -666,6 +782,14 @@ def apply(
                 # Preserve the main pass only when the overall task still has time.
                 agent.remaining(1)
                 break
+        if proposals:
+            try:
+                retry_document_gaps(data, packet, proposals, verdicts, opts, invoke, path)
+            except agent.RateLimited:
+                raise
+            except (efficiency.BudgetExceeded, ValueError, KeyError, RuntimeError,
+                    OSError, TimeoutError, subprocess.TimeoutExpired):
+                agent.remaining(1)
     for key in old:
         # Fresh has no follow-up inputs. Only a current candidate can reopen a check.
         if data.get("command") == "review fresh":

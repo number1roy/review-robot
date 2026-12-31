@@ -14,6 +14,14 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("quality_gate.py", 'if len(hits) == 1:', 'if False:',
+     "test_doc_evidence.DocumentRetry.test_verbatim_block_shared_offset"),
+    ("planning.py", 'if len(hits) == 1 and hits == nearby:', 'if False:',
+     "test_doc_evidence.DocumentRetry.test_relocated_quote_requires_exact_independent_line"),
+    ("quality_gate.py", 'and any(not planning.supplied_line(c, packet) for c in proof(check, fresh))', 'and True',
+     "test_doc_evidence.DocumentRetry.test_requires_new_proof"),
+    ("review_context.py", 'stem in words and stem in used', 'stem in words',
+     "test_doc_evidence.DocumentRetry.test_mode_requires_import_and_literal_and_document"),
     ("planning.py", 'matches.get(f["path"], 0)', '0',
      "test_doc_evidence.DocumentEvidence.test_final_packet_preserves_requested_diff_before_optional_prose"),
     ("quality_gate.py", 'if not item.get("require_citation"):', "if True:",
@@ -439,7 +447,7 @@ CASES = [
     ),
     (
         "context.py",
-        "release = max(0, held - (15 if large_docs else 1))",
+        "release = max(0, held - (16 if large_docs else 1))",
         "release = 0",
         "test_post65.Budget.test_reclaim_reads",
     ),

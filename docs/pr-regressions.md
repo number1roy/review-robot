@@ -2,6 +2,12 @@
 
 运行 `python3 -m unittest test_post65 test_post64 test_post63 test_post6 test_post5 test_context_repair test_review_contracts test_pr_regressions test_claim_evidence test_review_materials -v` 检查材料处理。运行 `sh scripts/ci.sh` 执行完整离线回归。现有 CI 按 `test_*.py` 自动发现这些测试，无需 GitCode 凭证、Codex 调用或生产数据库。
 
+## post6.5.19 多接口补读回归
+
+固定下表中的两个提交。#1302 线上请求同时核对掩码、稀疏回退、缓存、量化。另用两组不同请求分别加入共享显存与 LSE，以及包转发的 EP 选路和 RF-v3 前置分支。检查分段请求、主检视实际收到的片段、独立复核收到的补充定义、引用的绝对行号与最终评分。#1110 同时检查指南与 MXFP4 元数据重建、后端路由。分段摘要回放和从头运行需分开记录。
+
+运行 `python3 -m unittest test_doc_evidence -v`。离线样例覆盖多文件争用、别名与遮蔽、父类、首个分支、重复原文、错行、预算耗尽与超时。同一片段内可唯一定位的长源码引文、或完整且唯一的连续源码引文可按原文校正。此规则不调整变更文档的行内锚点。单行主检视引文偏移须在同一片段内重新定位，并由独立复核引用修正行。两者偏移上限均为 16 行。未知结论不能靠重定位变为已验证。
+
 ## #1110、#1302 文档取证复发回归
 
 执行 `python3 -m unittest test_doc_evidence test_context_repair -v`。使用不同名称的归档、缓存和格式注册样例，覆盖历史导入、别名、间接分派、完整返回、超长分支、同版本与跨版本索引、伪造链接、引文、重复上下文及预算。先确认生产任务实际收到的内容，再分别检查分段请求、主检视、独立核实和最终输出。

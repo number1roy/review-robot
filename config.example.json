@@ -38,6 +38,7 @@
       "P1"
     ],
     "max_verification_rounds": 1,
+    "doc_gap_retry": true,
     "allow_false_positive": true,
     "module_chars": 60000,
     "max_modules": 3,
