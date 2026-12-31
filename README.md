@@ -1,6 +1,6 @@
 # Review Robot · ReviewTwin
 
-**已发布版本 `v6.6.3.post6.5.15`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
+**已发布版本 `v6.6.3.post6.5.16`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
@@ -8,7 +8,7 @@
 
 [English](README_EN.md) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [架构](docs/architecture.md) · [开发路线](ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
 
-## post6.5.16 开发版
+## post6.5.16 更新要点
 
 针对 GitCode Ascend/MindIE-SD 合入 dev 的大型 experimental PR，机器人会核对上游来源、优先读取最新差异，并单列上游历史意见。分段未完成时暂不评分，在同一快照下新发 `@alex-ai review` 或 `@alex-ai recheck` 继续。将 alex-ai 替换为配置的名称。`review fresh` 会清空当前范围的分段进度。[适用条件与限制](docs/v6.6.md#大型同步-pr)
 
@@ -21,7 +21,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 
 使用当前源码时，`score` 分开显示已读差异、关键源码、关键证据和变更文件全文。完整的结构片段可以满足关键证据要求。例如 3 个变更文件中有 2 个送入全文，另 1 个送入完整结构片段，并覆盖 1 个必需的外部调用文件时，可能显示“关键证据 4/4 · 变更文件全文 2/3”。此时可以得到 A。必要证据缺失时仍暂停评分。详见[覆盖规则](docs/v6.6.md)。
 
-## post6.5.15 使用要点
+## post6.5.16 使用要点
 
 本版改进了小改动涉及大型 Python 文件时的检视。服务会按关键源码大小调整读取额度，检查可定位的共享函数调用方，必要时最多补读两轮。默认配置自动启用这些能力，已有配置中的较小上限仍然生效。
 
@@ -36,7 +36,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 
 **如何看覆盖等级**　A 表示没有记录到材料缺口或裁剪。B 表示使用了源码片段，或有辅助材料未完整送达。即使关键源码为 `3/3`，使用完整的 Python 结构片段也可能得到 B。C 表示检视不完整或有评分项待核实。D 表示没有可读差异。覆盖等级衡量材料完整程度，与百分制代码评分分开计算。
 
-升级前先按[升级指南](docs/upgrade.md)停机并备份配置、数据库和会话目录。安装后在项目目录执行 `.venv/bin/python -c "import adjudication; print(adjudication.VERSION)"`，应输出 `6.6.3.post6.5.15`。使用后台服务时还要核对其启动目录，避免继续使用旧代码。
+升级前先按[升级指南](docs/upgrade.md)停机并备份配置、数据库和会话目录。安装后在项目目录执行 `.venv/bin/python -c "import adjudication; print(adjudication.VERSION)"`，应输出 `6.6.3.post6.5.16`。使用后台服务时还要核对其启动目录，避免继续使用旧代码。
 
 ## 快速部署
 
@@ -53,7 +53,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 ### 2. 启动向导
 
 ```bash
-git clone --branch v6.6.3.post6.5.15 --single-branch https://github.com/number1roy/review-robot.git
+git clone --branch v6.6.3.post6.5.16 --single-branch https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py
 ```

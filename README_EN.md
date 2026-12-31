@@ -1,14 +1,14 @@
 # Review Robot
 
-The commands below install **v6.6.3.post6.5.15**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
+The commands below install **v6.6.3.post6.5.16**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
 
-Development version post6.5.16 adds resumable reviews for large verified dev merges targeting experimental in GitCode Ascend/MindIE-SD. A new `@alex-ai review` or `@alex-ai recheck` comment continues an unchanged snapshot. Replace alex-ai with your configured name. `review fresh` resets progress. Incomplete coverage blocks scoring and baseline updates.
+Version post6.5.16 adds resumable reviews for large verified dev merges targeting experimental in GitCode Ascend/MindIE-SD. A new `@alex-ai review` or `@alex-ai recheck` comment continues an unchanged snapshot. Replace alex-ai with your configured name. `review fresh` resets progress. Incomplete coverage blocks scoring and baseline updates.
 
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 
 Version post6.5.15 withholds scores for unresolved P2 verification, checks Python citation scope and preserves manual counterevidence across revisions. It accounts for routing cost on large PRs, checks historical evidence during rechecks and supports [explicit GitCode correction imports](docs/manual-revisions.md). It reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring.
 
-## Using post6.5.15
+## Using post6.5.16
 
 This version adjusts the source budget to the size of changed files, checks selected Python callers and allows up to two targeted evidence retries. Existing configuration limits still apply. Before upgrading, stop the old instance and back up the configuration, SQLite databases and session directories.
 
@@ -21,7 +21,7 @@ Coverage grade B can mean that the reviewer used structured source excerpts even
 Use macOS or Linux with Python 3.9+, venv, Git 2.25+ and a signed-in Codex CLI. The CLI must support structured output, ephemeral runs and session resume. Provide a token for the target platform with repository and PR read access. Publishing requires both conversation and inline comment permissions.
 
 ```bash
-git clone --branch v6.6.3.post6.5.15 --single-branch https://github.com/number1roy/review-robot.git
+git clone --branch v6.6.3.post6.5.16 --single-branch https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py --check
 python3 deploy.py
