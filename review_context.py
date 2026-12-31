@@ -281,6 +281,66 @@ def mode_sources(rows, docs_text, sources, head, index, load, limit):
             limit -= len(raw)
 
 
+def document_lines(files, gap, head, load, limit):
+    """Recover current wording outside the changed hunk for named documents."""
+    import source_budget
+    def words(text):
+        return set(re.findall(r"[a-z_][a-z_0-9]{3,}", text.lower()))
+    terms = words(gap)
+    keywords = set(re.findall(r"[A-Z][A-Z_0-9]{2,}", gap))
+    keywords.update(t.split("_")[0].upper() for t in terms if "_" in t and len(t.split("_")[0]) >= 4)
+    paths = [f["path"] for f in files if f["path"].lower().endswith((".md", ".mdx", ".rst"))
+             and not f.get("deleted")
+             and posixpath.splitext(posixpath.basename(f["path"]))[0].lower() in terms]
+    terms.update(t.lower() for t in keywords)
+    paths.sort(key=lambda p: (p not in gap, posixpath.basename(p) not in gap,
+                              "_" not in posixpath.basename(p), posixpath.basename(p)))
+    for path in paths[:4]:
+        if limit <= 0:
+            return
+        text = load(path, head)
+        if not text:
+            continue
+        lines = source_budget.physical_lines(text)
+        ranked = []
+        for n, line in enumerate(lines, 1):
+            hits = terms & words(line)
+            if hits:
+                ranked.append((-sum(3 if t.upper() in keywords else 1 for t in hits), n, line))
+        space = min(1600, limit)
+        for _, n, line in sorted(ranked)[:3]:
+            if len(line) <= space:
+                yield dict(path=path, start=n, text=line, ref=head, side="head",
+                           fragment=True, last_complete=True, scope="document")
+                space -= len(line)
+                limit -= len(line)
+
+
+def implementation(row):
+    """Keep both the signature and executable body, with original offsets."""
+    import source_budget
+    if len(row["text"]) < 3000 or row.get("scope") or not row["path"].endswith(".py"):
+        return [row]
+    try:
+        nodes = ast.parse(row["text"]).body
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return [row]
+    if len(nodes) != 1 or not isinstance(nodes[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return [row]
+    fn = nodes[0]
+    if len(fn.body) < 2 or len(ast.get_docstring(fn, clean=False) or "") < 1500:
+        return [row]
+    doc = fn.body[0]
+    lines = source_budget.physical_lines(row["text"])
+    if (doc.lineno <= fn.lineno or fn.body[1].lineno <= doc.end_lineno
+            or lines[doc.lineno-1][:doc.col_offset].strip()
+            or lines[doc.end_lineno-1].encode()[doc.end_col_offset:].strip()):
+        return [row]
+    return [dict(row, scope="signature", text="".join(lines[:doc.lineno-1])),
+            dict(row, scope="implementation", start=row["start"]+doc.end_lineno,
+                 text="".join(lines[doc.end_lineno:]))]
+
+
 def fair_evidence(rows, limit, gap, exclude=()):
     """Select complete candidates across consumers, not in source discovery order."""
     from collections import defaultdict
@@ -310,13 +370,18 @@ def fair_evidence(rows, limit, gap, exclude=()):
     # One candidate per file per pass within a tier, with tighter budgets
     # still allowing later small definitions to use residual space.
     ordered = []
+    crowded = sum(len(r["text"]) for group in groups.values() for p,r in group if p == 0) > limit * 0.85
     for tier in (0, 1, 2):
         queues = [[r for p, r in candidates if p == tier] for candidates in groups.values()]
         for i in range(max(map(len, queues), default=0)):
             for queue in queues:
-                if i < len(queue) and len(queue[i]["text"]) <= limit:
-                    ordered.append(queue[i])
-                    limit -= len(queue[i]["text"])
+                if i >= len(queue):
+                    continue
+                parts = implementation(queue[i]) if crowded else [queue[i]]
+                cost = sum(len(r["text"]) for r in parts)
+                if cost <= limit:
+                    ordered.extend(parts)
+                    limit -= cost
     return ordered
 
 

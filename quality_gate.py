@@ -56,7 +56,16 @@ def verification_packet(data, packet, items, limit):
         {k:v for k,v in m.items() if k not in ("findings", "paths")} for m in packet["modules"]])
     out.pop("module_only", None)
     out["omitted_for_verification"] = [f["path"] for f in data["files"]]
-    left = limit - len(json.dumps(out, ensure_ascii=False).encode())
+    wire = dict(out)
+    sources.label(wire)
+    left = limit - len(json.dumps(wire, ensure_ascii=False).encode())
+
+    def delivered_size(rows):
+        # Price the wire copy, keep original records for deduplication.
+        batch = dict(head=out.get("head"), supplement=rows)
+        sources.label(batch)
+        return len(json.dumps(batch["supplement"], ensure_ascii=False).encode())
+
     if data.get("_doc_evidence") and any(k.startswith("G") for k in items):
         # The main pass may have trimmed whole definitions. Restore them before
         # unrelated diffs, charging the verification packet separately.
@@ -66,7 +75,7 @@ def verification_packet(data, packet, items, limit):
                     (r["path"],r["start"],r["text"]) == (row["path"],row["start"],row["text"])
                     for r in out["supplement"]):
                 continue
-            cost = len(json.dumps(row, ensure_ascii=False).encode()) + 2
+            cost = delivered_size([row])
             if cost <= left:
                 out["supplement"].append(row)
                 left -= cost
@@ -88,7 +97,8 @@ def verification_packet(data, packet, items, limit):
         elif p in data["context"].get("head", {}) and not f.get("created"):
             stages.append((rank+1, p, "head", data["context"]["head"][p]))
     for _, p, kind, value in sorted(stages, key=lambda stage: stage[:2]):
-        cost = len(json.dumps(value, ensure_ascii=False).encode()) + len(p.encode()) + 12
+        size = delivered_size(value) if kind == "fragments" else len(json.dumps(value, ensure_ascii=False).encode())
+        cost = size + len(p.encode()) + 12
         if cost > left:
             if kind == "fragments" and "contract_evidence" in packet:
                 # Preserve individual functions if the entire file group cannot fit.
@@ -99,7 +109,7 @@ def verification_packet(data, packet, items, limit):
                     linked = any(first <= n < first + len(row["text"].splitlines()) for n in anchors)
                     return (row["side"] != "head", not linked, -len(row["text"]))
                 for row in sorted(value, key=priority):
-                    size = len(json.dumps(row, ensure_ascii=False).encode()) + 2
+                    size = delivered_size([row])
                     if size <= left:
                         ctx["fragments"].append(row)
                         left -= size
@@ -885,6 +895,11 @@ def apply(
         v = verdicts.get(key)
         if key in challenge and "verification_required" in f and packet.get("head"):
             level = f["severity"]
+            if v:
+                reason = v.get("citation_error") or next(
+                    (r["citation_error"] for r in v.get("citations", []) if r.get("citation_error")), None)
+                if reason:
+                    errors[key] = reason
             v = challenge_result(f, v, packet)
             if v:
                 verdicts[key] = v

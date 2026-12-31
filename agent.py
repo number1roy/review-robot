@@ -432,7 +432,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
                 extra = data["_document_gaps"](gaps)
                 if extra:
                     packet["supplement"] = extra
-                    prompt += "supplement 是按分段缺口定位的当前提交定义，start 为原文件行号。核对调用与参数，不按同名推断关系。\n"
+                    prompt += "supplement 是按分段缺口定位的当前提交定义，start 为原文件行号。核对调用与参数，不按同名推断关系。scope=document 是当前文档的相关原文行，判断删除限制前核对其他段落是否仍保留，不从节选推断全文缺失。\n"
         packet['modules']=modules
         prompt += ('modules 是各分段候选与接口契约。结合原始差异核实每条候选、检查跨模块调用与注册、'
                    '上游校验与测试；相同根因统一用责任文件路径::根因，统一评分。未解决的关键缺口必须标 partial。\n')

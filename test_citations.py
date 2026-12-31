@@ -23,6 +23,18 @@ class Evidence(TestCase):
             self.assertFalse(citations.Index(changed).resolve(row)["line"])
         self.assertFalse(citations.Index(p).resolve(dict(row,quote="return serve(other)"))["line"])
 
+    def test_verification_prices_ids_before_restoring(self):
+        import json
+        p = dict(head=HEAD, modules=[], module_only=["guide.md"], supplement=[])
+        rows = [dict(path="route.py", text="send(value)", start=i, side="head", ref=HEAD)
+                for i in range(1, 21)]
+        data = dict(files=[], context={}, _doc_evidence=rows)
+        result = quality_gate.verification_packet(data, p, {"G1": {}}, 1700)
+        citations.label(result)
+        self.assertTrue(result["supplement"])
+        self.assertLessEqual(len(json.dumps(result).encode()), 1700)
+        self.assertTrue(all("evidence_id" not in r for r in rows))
+
     def test_main_gap(self):
         p = packet("result = run(data)", 30)
         p["modules"] = [dict(gap_id="G1",gap="run")]
@@ -54,6 +66,51 @@ class Evidence(TestCase):
         self.assertEqual(locate(before="queue("),7)
         self.assertEqual(locate(before="send(",callee="queue"),0)
         self.assertFalse(idx.resolve(dict(path="route.py",quote=")"))["line"])
+
+    def test_qualified_nested_symbol(self):
+        body = "    def dispatch(self):\n        def pack():\n            return lib.run(x)\n"
+        idx = citations.Index(packet("class A:\n" + body + "class B:\n" + body))
+        r = dict(path="route.py", quote="return lib.run(x)", callee="lib.run")
+        self.assertFalse(idx.resolve(r)["line"])
+        self.assertEqual(idx.resolve(dict(r, symbol="B.dispatch.pack"))["line"], 8)
+        self.assertFalse(idx.resolve(dict(r, symbol="B.dispatch.pack", callee="other.run"))["line"])
+
+    def test_implementation_offsets(self):
+        from review_context import implementation
+        src = 'def dispatch(x):\n    """detail\n' + 'a'*3100 + '\n    """\n    return route(x)\n'
+        row = packet(src, 42)["supplement"][0]
+        parts = implementation(row)
+        self.assertEqual([(p["start"], p["text"]) for p in parts],
+                         [(42, "def dispatch(x):\n"), (46, "    return route(x)\n")])
+        bad = dict(row, text=src[:-3])
+        self.assertEqual(implementation(bad), [bad])
+
+    def test_unchanged_rule_outside_diff(self):
+        import review_context
+        files = [dict(path=f"docs/{lang}/routing.md") for lang in ("zh", "en")]
+        files += [dict(path="docs/deleted.md", deleted=True), dict(path="docs/unrelated.md")]
+        def load(path, rev):
+            self.assertEqual(rev, HEAD)
+            self.assertIn(path, {f["path"] for f in files[:2]})
+            return "routing\n"*40 + "EP routing with LBOX requires dynamic selection.\n"
+        def gather(limit):
+            return list(review_context.document_lines(
+                files, "routing.py LBOX_hook deleted", HEAD, load, limit))
+        self.assertEqual(gather(1), [])
+        rows = gather(500)
+        for f in files[:2]:
+            rule = next(r for r in rows if r["path"] == f["path"] and "LBOX" in r["text"])
+            self.assertEqual(rule["start"], 41)
+            self.assertTrue(planning.supplied_line(dict(f, line=41, code=rule["text"]),
+                                                  dict(head=HEAD, files=[], supplement=rows)))
+
+    def test_conflict_cannot_publish(self):
+        for key, status in (("N1", "open"), ("G1", "resolved"), ("S1", "fixed")):
+            v = dict(id=key, status=status, citations=[
+                dict(path="route.py", quote="return lib.run(x)", role="conflict")])
+            citations.resolve_checks(packet("return lib.run(x)"), [v])
+            self.assertEqual(v["status"], "unknown")
+            self.assertEqual(v["citation_error"], "EVIDENCE_CONFLICT")
 
     def test_generic_requires_context(self):
         idx = citations.Index(packet("if size < 0:\n    return 0"))

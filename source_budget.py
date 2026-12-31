@@ -301,7 +301,10 @@ def audit(data, packet, module_paths):
     whole.update(r["path"] for r in extra if r.get("side") == "head"
                  and r.get("fragment") is False and r.get("text", "").strip())
     expected = data.get("_required_groups", [])
-    contracts = ctx.get("contracts", [])
+    # Wire identifiers do not change the underlying evidence. All other
+    # fields, including revision, side, boundaries and contents, must match.
+    contracts = [{k:v for k,v in r.items() if k != "evidence_id"} for r in ctx.get("contracts", [])]
+    extra = [{k:v for k,v in r.items() if k != "evidence_id"} for r in extra]
     absent = sorted({group[0]["path"] for group in expected
                      if group[0]["path"] not in whole
                      and not all(r in contracts or r in extra for r in group)})

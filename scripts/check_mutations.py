@@ -14,6 +14,14 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("citations.py", "if ref and key != ref:", "if False:",
+     "test_citations.Evidence.test_pinned_delivery"),
+    ("citations.py", 'if len(hits) == 1 and row["line"] not in hits:', "if False:",
+     "test_citations.Evidence.test_1302_parameter"),
+    ("citations.py", "if covered != required:", "if False:",
+     "test_citations.Claims.test_role_and_coverage"),
+    ("citations.py", "if len(values) == 1 and type(values[0]) is int", "if values and type(values[0]) is int",
+     "test_citations.Claims.test_repair"),
     ("quality_gate.py", 'if len(hits) == 1:', 'if False:',
      "test_doc_evidence.DocumentRetry.test_verbatim_block_shared_offset"),
     ("planning.py", 'if len(hits) == 1 and hits == nearby:', 'if False:',
@@ -132,8 +140,8 @@ CASES = [
     ),
     (
         "agent.py",
-        "extra=[r for r in extra if r not in packet.get('supplement',[])]",
-        "extra=list(extra)",
+        'if raw not in packet.get("supplement",[]) and labeled not in packet.get("supplement",[])',
+        "if True",
         "test_post656.Coverage.test_no_duplicate_retry",
     ),
     (

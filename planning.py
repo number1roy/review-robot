@@ -589,7 +589,12 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
         # Only whole definitions may be removed, never truncate a return block.
         packet["supplement"] = list(packet["supplement"])
         while packet["supplement"] and len(text.encode()) > maximum:
-            packet["supplement"].pop()
+            dropped = packet["supplement"].pop()
+            if dropped.get("scope") == "implementation" and packet["supplement"]:
+                prev = packet["supplement"][-1]
+                if (prev.get("scope") == "signature" and prev["path"] == dropped["path"]
+                        and prev.get("symbol") == dropped.get("symbol")):
+                    packet["supplement"].pop()
             text = encode()
     if len(text.encode()) > maximum and packet.get("context", {}).get("contracts"):
         ctx = packet["context"]

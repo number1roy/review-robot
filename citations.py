@@ -97,7 +97,7 @@ class Index:
             for i, line in enumerate(lines):
                 if line.strip() == quote and compatible(row, lines, i, symbol, self.trees):
                     hits.add(start + i)
-        if not ref:
+        if not ref and not row.get("keyword_only"):
             added = self.added.get(path, {})
             for n, code in added.items():
                 if code == quote and compatible(row, [added.get(n-1, ""), code, added.get(n+1, "")], 1, "", {}):
@@ -166,10 +166,10 @@ def compatible(row, lines, i, symbol, trees):
         except (SyntaxError, ValueError, RecursionError, OverflowError):
             trees[key] = []
     nodes = [n for n in trees[key] if getattr(n, "lineno", 0) <= i+1 <= (getattr(n, "end_lineno", 0) or 0)]
-    if owner and owner != symbol and not any(
-            isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and n.name == owner for n in nodes):
-        return False
+    if owner and owner != symbol:
+        enclosing = [n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+        if owner not in enclosing and not ("." in owner and ".".join(enclosing) == owner):
+            return False
     if target and not any(callee_matches(n, target) for n in nodes):
         return False
     return not row.get("keyword_only") or any(isinstance(n, ast.keyword) and n.arg and
@@ -183,6 +183,8 @@ def resolve_checks(packet, checks):
                   and v.get("status") == "resolved" and v["id"].startswith("G"))
         rows = [index.resolve(c) if legacy or "quote" in c else c for c in v.get("citations", [])]
         v["citations"] = rows
+        if any(c.get("role") == "conflict" for c in rows):
+            v.update(status="unknown", citation_error="EVIDENCE_CONFLICT")
         if "anchor_quote" in v:
             # Only a cited addition can become an inline anchor. Supporting
             # evidence in a different file never selects the publishing line.
@@ -278,7 +280,9 @@ def repair(verdicts, items, packet, invoke, path, stats, opts):
                         choices[n] = ("".join(lines[max(0,i-3):i]), "".join(lines[i+1:i+4]))
                         break
         if len(choices) == len(hits) and len(set(choices.values())) == len(hits):
-            requests[ident] = dict(claim=items[key]["proposal"]["conclusion"], path=c["path"],
+            proposal = items[key]["proposal"]
+            requests[ident] = dict(claim=proposal["conclusion"], claims=proposal.get("claims", []),
+                                   supports=c.get("supports", []), path=c["path"],
                                    quote=c["code"], choices=choices)
     if not requests:
         return {}

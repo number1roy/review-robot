@@ -705,6 +705,10 @@ def collect(repo, data, opts, old, related):
                 # A byte-limited main prompt trims from the end. Keep the linked
                 # implementations ahead of lower-priority helper definitions.
                 rows = linked + rows
+                spare = left - sum(len(r["text"]) for r in rows)
+                if spare > 0:
+                    rows = list(review_context.document_lines(
+                        data["files"], gap, data["head"], load, min(4800, spare))) + rows
                 data["_doc_evidence"] = rows
             used = sum(len(row["text"]) for row in rows)
             left -= used
