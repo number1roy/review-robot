@@ -1,5 +1,8 @@
 """Resolve verbatim quotations against one delivered, revision-pinned packet."""
 from collections import defaultdict
+import ast
+import re
+import textwrap
 import hashlib
 import json
 
@@ -49,6 +52,7 @@ class Index:
         self.head = packet.get("head")
         self.parts = defaultdict(list)
         self.added = {}
+        self.trees = {}
         if not self.head:
             return
         ctx = packet.get("context", {})
@@ -84,20 +88,29 @@ class Index:
             return set()
         hits = set()
         for key, start, lines, symbol in self.parts.get(path, []):
+            if row.get('keyword_only') and not start <= row['line'] < start + len(lines):
+                continue
             if ref and key != ref:
                 continue
             for i, line in enumerate(lines):
-                if line.strip() == quote and compatible(row, lines, i, symbol):
+                if line.strip() == quote and compatible(row, lines, i, symbol, self.trees):
                     hits.add(start + i)
         if not ref:
             added = self.added.get(path, {})
             for n, code in added.items():
-                if code == quote and compatible(row, [added.get(n-1, ""), code, added.get(n+1, "")], 1, ""):
+                if code == quote and compatible(row, [added.get(n-1, ""), code, added.get(n+1, "")], 1, "", {}):
                     hits.add(n)
         return hits
 
     def resolve(self, row):
         if "quote" not in row:
+            # Legacy replies retain exact positions. For a short keyword
+            # argument require a unique verbatim call site in the pinned AST.
+            if (row.get("path", "").endswith(".py") and row.get("line", 0) > 0
+                    and re.fullmatch(r"[a-zA-Z_]\w*\s*=\s*[a-zA-Z_]\w*,?", row.get("code", "").strip())):
+                hits = self.matches(dict(row, keyword_only=True))
+                if len(hits) == 1 and row["line"] not in hits:
+                    return dict(row, line=hits.pop(), reported_line=row["line"])
             return row
         hits = self.matches(row)
         out = dict(row, line=0, code=row["quote"].strip())
@@ -108,8 +121,55 @@ class Index:
         return out
 
 
-def compatible(row, lines, i, symbol):
-    return True
+def compatible(row, lines, i, symbol, trees):
+    before, after = (row.get(k, "").strip() for k in ("before", "after"))
+    if before and (not i or lines[i-1].strip() != before):
+        return False
+    if after and (i+1 >= len(lines) or lines[i+1].strip() != after):
+        return False
+    text = lines[i].strip()
+    if not re.search(r"\w", text):
+        return False
+    owner, target = row.get("symbol", ""), row.get("callee", "")
+    generic = re.fullmatch(r"(?:pass|break|continue|else:|return(?: (?:None|True|False|\d+))?)", text)
+    if generic and not (before or after):
+        return False
+    if not (owner or target or row.get("keyword_only")):
+        return True
+    if not row["path"].endswith(".py"):
+        return not target and owner == symbol
+    key = id(lines)
+    if key not in trees:
+        try:
+            trees[key] = list(ast.walk(ast.parse(textwrap.dedent("".join(lines)))))
+        except (SyntaxError, ValueError, RecursionError, OverflowError):
+            trees[key] = []
+    nodes = [n for n in trees[key] if getattr(n, "lineno", 0) <= i+1 <= (getattr(n, "end_lineno", 0) or 0)]
+    if owner and owner != symbol and not any(
+            isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and n.name == owner for n in nodes):
+        return False
+    if target and not any(isinstance(n, ast.Call) and
+                          getattr(n.func, "id", getattr(n.func, "attr", None)) == target for n in nodes):
+        return False
+    return not row.get("keyword_only") or any(isinstance(n, ast.keyword) and n.arg and
+                                              n.arg == text.split("=")[0].strip() for n in nodes)
+
+
+def resolve_checks(packet, checks):
+    index = Index(packet)
+    for v in checks:
+        legacy = (packet.get("file_scope", {}).get("docs_only") and not packet.get("retry_sources")
+                  and v.get("status") == "resolved" and v["id"].startswith("G"))
+        rows = [index.resolve(c) if legacy or "quote" in c else c for c in v.get("citations", [])]
+        v["citations"] = rows
+        if "anchor_quote" in v:
+            # Only a cited addition can become an inline anchor. Supporting
+            # evidence in a different file never selects the publishing line.
+            anchor = v["anchor_quote"].strip()
+            matches = {(c["path"], c["line"]) for c in rows if c["code"].strip() == anchor
+                       and index.added.get(c["path"], {}).get(c["line"]) == anchor}
+            v["anchor_line"] = next(iter(matches))[1] if len(matches) == 1 else 0
 
 
 def resolve_main(packet, answer):

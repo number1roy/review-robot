@@ -30,3 +30,45 @@ class Evidence(TestCase):
                                        status="resolved",reason="result",conclusion="valid")])
         citations.resolve_main(p,answer)
         self.assertEqual(planning.gap_review(p,answer)[1]["G1"]["proposal"]["line"],30)
+
+    def test_1302_parameter(self):
+        p = packet("def route(txt_len):\n    return dispatch(\n        model=model,\n"
+                   "        enabled=True,\n        mode=mode,\n        text_length=txt_len,\n    )\n",243)
+        p["file_scope"] = dict(docs_only=True)
+        old = dict(path="route.py", line=245,code="text_length=txt_len,")
+        check = dict(id="G1",status="resolved",evidence="传递长度",citations=[old])
+        citations.resolve_checks(p,[check])
+        self.assertEqual(check["citations"][0]["line"],248)
+        self.assertTrue(quality_gate.verified_gap(dict(require_citation=True,proposal=old),check,p))
+        self.assertEqual(citations.Index(p).resolve(dict(path="route.py",quote=old["code"]))["line"],248)
+
+    def test_disambiguation(self):
+        p = packet("def first():\n    send(\n        size=n,\n    )\n"
+                   "def second():\n    queue(\n        size=n,\n    )\n")
+        idx = citations.Index(p)
+        def locate(**kw):
+            return idx.resolve(dict(path="route.py",quote="size=n,",**kw))["line"]
+        self.assertEqual(locate(),0)
+        self.assertEqual(locate(callee="send"),3)
+        self.assertEqual(locate(symbol="second"),7)
+        self.assertEqual(locate(before="queue("),7)
+        self.assertEqual(locate(before="send(",callee="queue"),0)
+        self.assertFalse(idx.resolve(dict(path="route.py",quote=")"))["line"])
+
+    def test_generic_requires_context(self):
+        idx = citations.Index(packet("if size < 0:\n    return 0"))
+        r = dict(path="route.py",quote="return 0")
+        self.assertFalse(idx.resolve(r)["line"])
+        self.assertFalse(idx.resolve(dict(r,before="if size <= 0:"))["line"])
+        self.assertEqual(idx.resolve(dict(r,before="if size < 0:"))["line"],2)
+
+    def test_anchor_only_cited_addition(self):
+        p = packet("send(value)")
+        p["files"] = [dict(path="main.py",diff="@@ -0,0 +5 @@\n+read(value)")]
+        v = dict(id="N1",anchor_quote="send(value)",citations=[dict(path="route.py",quote="send(value)")])
+        citations.resolve_checks(p,[v])
+        self.assertFalse(v["anchor_line"])
+        v["anchor_quote"]="read(value)"
+        v["citations"].append(dict(path="main.py",quote="read(value)"))
+        citations.resolve_checks(p,[v])
+        self.assertEqual(v["anchor_line"],5)

@@ -19,7 +19,7 @@
           "counterexample",
           "citations",
           "anchor_role",
-          "anchor_line",
+          "anchor_quote",
           "anchor_reason"
         ],
         "properties": {
@@ -114,8 +114,8 @@
               "overall"
             ]
           },
-          "anchor_line": {
-            "type": "integer"
+          "anchor_quote": {
+            "type": "string"
           },
           "anchor_reason": {
             "type": "string"

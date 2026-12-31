@@ -4,7 +4,7 @@ import re
 from verification.evidence import digest
 from rules import LOCK, DEST, REVIEW_ID
 
-VERSION = "6.6.3.post6.5.20"
+VERSION = "6.6.3.post6.5.21"
 TYPES = ["docs", "feature", "fix", "performance", "numeric", "refactor", "other"]
 STATES = ["supported", "bounded", "material", "absent", "contradicted", "unknown"]
 RULES = """

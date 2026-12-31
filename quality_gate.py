@@ -152,10 +152,7 @@ def verify(items, packet, records, invoke, path):
         + json.dumps(dict(items=items, pr=packet, local=records), ensure_ascii=False)
     )
     checks = invoke(prompt, path, schema)["checks"]
-    if any("quote" in c for v in checks for c in v.get("citations", [])):
-        index = sources.Index(packet)
-        for v in checks:
-            v["citations"] = [index.resolve(c) for c in v.get("citations", [])]
+    sources.resolve_checks(packet, checks)
     if packet.get("file_scope", {}).get("docs_only") and not packet.get("retry_sources"):
         for check in checks:
             item = items.get(check["id"], {})
