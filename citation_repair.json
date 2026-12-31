@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["choices"],
+  "properties": {
+    "choices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "choice"],
+        "properties": {
+          "id": {"type": "string"},
+          "choice": {"type": "integer"}
+        }
+      }
+    }
+  }
+}

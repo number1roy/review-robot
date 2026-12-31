@@ -49,6 +49,9 @@
     "cache_context": true
   },
   "quality_gate": {
+    "citation_repair": true,
+    "max_citation_repair_rounds": 1,
+    "citation_repair_input_limit": 8000,
     "enabled": true,
     "suppress_low_value": true,
     "merge_duplicate_findings": true,

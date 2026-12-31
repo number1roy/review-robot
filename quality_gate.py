@@ -145,7 +145,12 @@ def verify(items, packet, records, invoke, path):
                  "对跨文件问题逐项引用最少充分证据，每条引文均须逐字对应原文。")
     packet = dict(packet)
     sources.label(packet)
-    rule += sources.RULE
+    rule += sources.RULE + (
+        "G 项必须逐条检查 proposal.claims 和原始缺口，遗漏关键行为时返回 unknown。"
+        "resolved 的每个子结论至少有一条 required 引文，supports 填支持的子结论编号数组（从 1 开始）。"
+        "必要链路均标 required。仅重复佐证可标 supporting，排除的反例标 counterexample，"
+        "未排除的冲突标 conflict 并返回 unknown。其他类型事项的引文均标 required，supports 留空数组。"
+    )
     prompt = (
         rule
         + "\n"
@@ -254,7 +259,7 @@ def retry_document_gaps(data, packet, proposals, verdicts, opts, invoke, path):
     accepted = {}
     for key, check in result.items():
         if (verified_gap(items[key], check, retry)
-                and any(not planning.supplied_line(c, packet) for c in proof(check, fresh))):
+                and any(not planning.supplied_line(c, packet) for c in proof(check, fresh) if c.get("role","required") == "required")):
             accepted[key] = dict(check, previous=items[key]["previous"])
     if accepted:
         verdicts.update(accepted)
@@ -270,9 +275,14 @@ def proof(check, packet):
 def verified_gap(item, verdict, packet):
     if not verdict or verdict["status"] != "resolved" or not planning.coherent(verdict["evidence"]):
         return False
+    if "claims" in item.get("proposal", {}) and sources.outcome(item, verdict, packet):
+        return False
     if not item.get("require_citation"):
         return True
     citations = verdict.get("citations", [])
+    if "claims" in item["proposal"]:
+        citations = [r for r in citations if r.get("role") != "supporting"]
+        verdict = dict(verdict, citations=citations)
     if item.get("reported_line") and not any(
             c["path"] == item["proposal"]["path"] and c["line"] == item["proposal"]["line"]
             and c["code"].strip() == item["proposal"]["code"].strip() for c in citations):
@@ -751,6 +761,7 @@ def apply(
         packet = verification_packet(data, packet, challenge,
                                      2*min(remaining_tokens,opts["session_input_limit"]) - reserved)
     verdicts = {}
+    errors = {}
     failure = (
         "独立复核缺少有效证据" if opts["independent_verification"] else "独立复核未启用"
     )
@@ -790,6 +801,7 @@ def apply(
                 agent.remaining(1)
                 break
         if proposals:
+            errors.update(sources.repair(verdicts, proposals, packet, invoke, path, agent.usage.get(), opts))
             try:
                 retry_document_gaps(data, packet, proposals, verdicts, opts, invoke, path)
             except agent.RateLimited:
@@ -856,7 +868,17 @@ def apply(
     for ident, item in (proposals or {}).items():
         v = verdicts.get(ident)
         if not verified_gap(item, v, packet):
-            pending.append("独立复核未能确认：" + item["gap"])
+            if v is None:
+                code = ("VERIFICATION_BUDGET" if "用尽" in failure else
+                        "VERIFICATION_TIMEOUT" if "超时" in failure else "VERIFICATION_ERROR")
+                pending.append(failure)
+            else:
+                code = errors.get(ident) or sources.outcome(item, v, packet) or "CITATION_LINE_MISMATCH"
+                if code == "SOURCE_MISSING" and v.get("status") == "unknown":
+                    pending.append(ident + " 独立复核仍缺少必要证据")
+                else:
+                    pending.append(ident + " " + sources.MESSAGES[code])
+            errors[ident] = code
     positions = {}
     accepted_roots = {}
     for key, (f, root, sig, match, local) in candidates.items():
@@ -1044,6 +1066,7 @@ def apply(
         positions=positions,
         proof_paths={k: sorted({r["path"] for r in proof(v, packet)})
                      for k, v in verdicts.items() if v.get("citations")},
+        citation_errors=errors,
         gap_verdicts={k: verdicts.get(k) for k in (proposals or {})},
         decisions=decisions if opts["record_suppressed_findings"] else {},
         counts=dict(Counter(s.split(":")[0] for s in decisions.values())),

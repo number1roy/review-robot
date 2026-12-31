@@ -482,12 +482,17 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
     compact = False
 
     def encode():
+        # Only change the wire copy. Refill and budget accounting compare
+        # original records by value, including the absence of optional fields.
+        import citations
+        wire = dict(packet)
+        citations.label(wire)
         return prompt + json.dumps(
             dict(
                 previous=previous,
                 selected_operator_hunks=refs,
                 uncertain=uncertain,
-                pr=packet,
+                pr=wire,
             ),
             ensure_ascii=False, separators=(",", ":") if compact else None,
         )
@@ -818,5 +823,9 @@ def gap_review(packet, answer):
             proposals[key] = dict(gap=part["gap"], proposal=corrected, require_citation=True,
                                   reported_line=rows[0]["line"])
         else:
-            pending.append(part["gap"])
+            if len(rows) == 1 and rows[0].get("citation_error"):
+                import citations
+                pending.append(key + " " + citations.MESSAGES[rows[0]["citation_error"]])
+            else:
+                pending.append(part["gap"])
     return pending, proposals

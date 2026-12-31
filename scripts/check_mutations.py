@@ -18,7 +18,7 @@ CASES = [
      "test_doc_evidence.DocumentRetry.test_verbatim_block_shared_offset"),
     ("planning.py", 'if len(hits) == 1 and hits == nearby:', 'if False:',
      "test_doc_evidence.DocumentRetry.test_relocated_quote_requires_exact_independent_line"),
-    ("quality_gate.py", 'and any(not planning.supplied_line(c, packet) for c in proof(check, fresh))', 'and True',
+    ("quality_gate.py", 'and any(not planning.supplied_line(c, packet) for c in proof(check, fresh) if c.get("role","required") == "required")', 'and True',
      "test_doc_evidence.DocumentRetry.test_requires_new_proof"),
     ("review_context.py", 'stem in words and stem in used', 'stem in words',
      "test_doc_evidence.DocumentRetry.test_mode_requires_import_and_literal_and_document"),

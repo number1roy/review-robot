@@ -72,3 +72,51 @@ class Evidence(TestCase):
         v["citations"].append(dict(path="main.py",quote="read(value)"))
         citations.resolve_checks(p,[v])
         self.assertEqual(v["anchor_line"],5)
+
+
+class Claims(TestCase):
+    def setUp(self):
+        self.p = packet("first = open_file()\nsecond = read_file()")
+        self.item = dict(proposal=dict(status="resolved",claims=["open","read"],path="route.py"))
+        self.check = dict(status="resolved",evidence="valid",citations=[
+            dict(path="route.py",code="first = open_file()",line=1,supports=[1],role="required"),
+            dict(path="route.py",code="second = read_file()",line=2,supports=[2],role="required")])
+
+    def test_role_and_coverage(self):
+        def ok():
+            return quality_gate.verified_gap(self.item,self.check,self.p)
+        self.assertTrue(ok())
+        rows = self.check["citations"]
+        rows.append(dict(rows[1],role="supporting",line=99))
+        self.assertTrue(ok())
+        for role in ("conflict","required","counterexample"):
+            rows[2]["role"]=role
+            self.assertFalse(ok())
+        rows[2].update(line=2,role="conflict")
+        self.assertFalse(ok())
+        rows.pop()
+        rows[1]["role"]="supporting"
+        self.assertFalse(ok())
+        rows[1].update(role="required",supports=[1])
+        self.assertFalse(ok())
+
+    def test_repair(self):
+        from options import options
+        from unittest.mock import Mock
+        p = packet("if one:\n    send(value)\nelse:\n    send(value)")
+        for mode in ("ok","disabled","timeout","budget","oversize","bad","duplicate"):
+            c = citations.Index(p).resolve(dict(path="route.py",quote="send(value)",role="required"))
+            self.assertEqual(c["citation_error"],"CITATION_AMBIGUOUS")
+            choices = [dict(id="G1/0",choice=2 if mode!="bad" else 3)]
+            mock = Mock(return_value=dict(choices=choices*(2 if mode=="duplicate" else 1)))
+            opts = options()
+            if mode=="disabled":opts["citation_repair"]=False
+            if mode=="oversize":opts["citation_repair_input_limit"]=10
+            if mode=="timeout":mock.side_effect=TimeoutError()
+            stats = dict(calls=9 if mode=="budget" else 1)
+            errors = citations.repair({"G1":dict(status="resolved",citations=[c])},
+                {"G1":dict(proposal=dict(conclusion="first branch"))},p,mock,None,stats,opts)
+            self.assertEqual(c["line"],2 if mode=="ok" else 0)
+            self.assertEqual(mock.call_count,int(mode not in ("disabled","budget","oversize")))
+            if mode=="timeout":self.assertEqual(errors["G1"],"VERIFICATION_TIMEOUT")
+            if mode=="budget":self.assertEqual(errors["G1"],"VERIFICATION_BUDGET")

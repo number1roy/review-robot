@@ -77,7 +77,9 @@
                 "before",
                 "after",
                 "symbol",
-                "callee"
+                "callee",
+                "role",
+                "supports"
               ],
               "properties": {
                 "path": {
@@ -100,6 +102,21 @@
                 },
                 "callee": {
                   "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "required",
+                    "supporting",
+                    "counterexample",
+                    "conflict"
+                  ]
+                },
+                "supports": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
                 }
               }
             }

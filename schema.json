@@ -319,7 +319,8 @@
           "before",
           "after",
           "symbol",
-          "callee"
+          "callee",
+          "claims"
         ],
         "properties": {
           "id": {
@@ -359,6 +360,12 @@
           },
           "callee": {
             "type": "string"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
