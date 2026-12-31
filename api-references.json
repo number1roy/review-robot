@@ -1,0 +1,10 @@
+{
+  "torch_npu.npu_moe_init_routing": {
+    "scope": "四参数接口，合法 row_idx，active_num 等于输入行数；不适用于 _v2、丢弃或填充模式。核对实际版本，不推断设备适配或实测通过。",
+    "contract": "expert_idx 和 row_idx 一起按专家排序。第 i 个输出专家与第 i 行展开特征对应，特征来自排序后行标对输入行数取余的原始行。expanded_row_idx 以原行标为下标保存展开位置，不能直接当作反向映射。",
+    "sources": [
+      "https://www.hiascend.com/doc_center/source/zh/Pytorch/600/apiref/apilist/ptaoplist_000857.html",
+      "https://www.hiascend.com/document/detail/en/CANNCommunityEdition/850/API/aolapi/context/ops-transformer/aclnnMoeInitRouting.md"
+    ]
+  }
+}

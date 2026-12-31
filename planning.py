@@ -524,14 +524,27 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
         reviewed = {p for m in packet.get("modules", []) for p in m["paths"]}
         if reviewed and delivered is not None and len(text.encode()) > maximum:
             # Remove only evidence that actually reached another pass.
-            ctx["head"] = {p:t for p,t in ctx.get("head", {}).items() if p not in delivered}
-            ctx["fragments"] = [r for r in ctx.get("fragments", []) if r["path"] not in delivered]
+            docs = packet.get("file_scope", {}).get("docs_only")
+            # Optional prose context must not displace a requested changed example.
+            # The full diff has already reached its module, unlike missing diffs.
+            redundant = set(delivered)
+            if docs and any(m.get("gap_id") for m in packet["modules"]):
+                redundant.update(reviewed)
+            ctx["head"] = {p:t for p,t in ctx.get("head", {}).items() if p not in redundant}
+            ctx["fragments"] = [r for r in ctx.get("fragments", []) if r["path"] not in redundant]
             text = encode()
             if len(text.encode()) > maximum:
                 packet["files"] = list(packet["files"])
                 packet["module_only"], packet["unread_files"] = [], []
                 priority = {r["path"] for m in packet["modules"] for r in m.get("findings", [])}
-                for f in sorted(packet["files"], key=lambda f: (f["path"] in priority, -len(f["diff"]))):
+                matches = {}
+                if docs:
+                    gap = " ".join(m.get("gap", "") for m in packet["modules"])
+                    identifiers = set(re.findall(r"[A-Za-z_]\w{3,}", gap))
+                    matches = {f["path"]: len(identifiers.intersection(re.findall(
+                        r"[A-Za-z_]\w{3,}", f["diff"]))) for f in packet["files"]}
+                for f in sorted(packet["files"], key=lambda f: (
+                        f["path"] in priority, matches.get(f["path"], 0), -len(f["diff"]))):
                     if f["path"] in reviewed:
                         packet["module_only"].append(f["path"])
                         packet["files"].remove(f)
@@ -565,6 +578,12 @@ def fit_review(prompt, packet, previous, refs, uncertain, limit, stats, refill=N
                             part.get("structured") and part["path"] == row["path"]
                         )]
                 text = encode()
+    if len(text.encode()) > maximum and packet.get("supplement") and packet.get("file_scope", {}).get("docs_only"):
+        # Only whole definitions may be removed, never truncate a return block.
+        packet["supplement"] = list(packet["supplement"])
+        while packet["supplement"] and len(text.encode()) > maximum:
+            packet["supplement"].pop()
+            text = encode()
     if len(text.encode()) > maximum and packet.get("context", {}).get("contracts"):
         ctx = packet["context"]
         reviewed = {p for m in packet.get("modules", []) for p in m["paths"]}
@@ -707,14 +726,18 @@ def coherent(text):
 
 
 def valid_resolution(row, packet):
-    from inline import additions
-
     if row["status"] not in ("resolved", "not_applicable"):
         return False
     if not all(coherent(row.get(k, "")) for k in ("reason", "conclusion")):
         return False
     if row["status"] == "not_applicable":
         return True
+    return supplied_line(row, packet)
+
+
+def supplied_line(row, packet):
+    from inline import additions
+
     path, line, code = row.get("path"), row.get("line"), row.get("code", "").strip()
     if not path or type(line) != int or line < 1 or not code:
         return False
@@ -731,6 +754,8 @@ def valid_resolution(row, packet):
         if packet.get("head") and f.get("ref") == packet["head"]
     ]
     for f in [*ctx.get("fragments", []), *contracts, *packet.get("supplement", [])]:
+        if f.get("ref") and f["ref"] != packet.get("head"):
+            continue
         if f.get("path") == path and f.get("side") == "head":
             lines = source_budget.physical_lines(f["text"])
             i = line - f["start"]
@@ -755,6 +780,13 @@ def gap_review(packet, answer):
         rows = [r for r in answer.get("gap_checks", []) if r["id"] == key]
         if len(rows) == 1 and valid_resolution(rows[0], packet):
             proposals[key] = dict(gap=part["gap"], proposal=rows[0])
+        elif (len(rows) == 1 and packet.get("file_scope", {}).get("docs_only")
+              and rows[0].get("status") == "resolved" and rows[0].get("conclusion", "").strip()
+              and not coherent(rows[0]["conclusion"]) and coherent(rows[0].get("reason", ""))
+              and supplied_line(rows[0], packet)):
+            # The conclusion may negate a defect rather than express uncertainty.
+            # Only an independent, source-backed check may resolve this ambiguity.
+            proposals[key] = dict(gap=part["gap"], proposal=rows[0], require_citation=True)
         else:
             pending.append(part["gap"])
     return pending, proposals

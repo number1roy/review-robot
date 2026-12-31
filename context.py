@@ -442,6 +442,7 @@ def collect(repo, data, opts, old, related):
 
     import review_context
 
+    docs = bool(paths) and all(p.lower().endswith((".md", ".mdx", ".rst")) for p in paths)
     count -= held
     left -= remaining
     sources = {}
@@ -467,6 +468,13 @@ def collect(repo, data, opts, old, related):
             budget["reused"] += 1
         return sources[p, ref]
 
+    large_docs = (docs and not data["_critical"] and len(paths) > 5
+                  and not data.get("focused") and data.get("command") != "incremental")
+    if large_docs:
+        transfer = min(left // 4, max(0, 40000 - remaining))
+        left -= transfer
+        remaining += transfer
+        budget["reserved_chars"] += transfer
     # Spend held reads on pinned critical sources before speculative probes.
     moves = sum(bool(f.get("previous_path")) and f["diff"] == "The file is empty"
                 for f in changes.values())
@@ -491,13 +499,25 @@ def collect(repo, data, opts, old, related):
 
     if data.get("command") != "incremental" and not data.get("focused") and left >= 300:
         # Keep reads for changed files when resolving external references.
+        # The diff already supplies the edited prose. Spend some reads on its sources.
         protected = min(len(changes), count)
+        if docs:
+            protected = min(count, max(len(history), count // 4))
+            if large_docs and not review_context.links(data["files"]):
+                protected = max(protected, count // 2)
         count -= protected
-        rows = review_context.contracts(data, index, load, min(12000, left))
+        rows = review_context.contracts(data, index, load, min(24000 if docs else 12000, left))
         count += protected
         if rows:
             ctx["contracts"] = rows
             left -= sum(len(x.get("text", "")) for x in rows)
+
+    if large_docs:
+        # Retain capacity for named gaps rather than a second copy of the docs.
+        reserve = max(0, count - 1)
+        count -= reserve
+        held += reserve
+        budget["reserved_reads"] += reserve
 
     # Inspect the pinned sizes before choosing representations. Leave the held
     # reads intact and never preempt a higher-priority historical anchor.
@@ -611,6 +631,15 @@ def collect(repo, data, opts, old, related):
                 raw = load(p, ref)
                 if not raw:
                     continue
+                if docs and side == "head" and p.endswith((".py", ".md", ".mdx")):
+                    sections = review_context.sections(p, raw, gap, min(left, 10000))
+                    if sections:
+                        for row in sections[:3-len(snippets)]:
+                            if row not in data.get('_sent_sections', []):
+                                snippets.append(row)
+                                left -= len(row["text"])
+                                data.setdefault("_sent_sections", []).append(row)
+                        break
                 if side == "head" and p in changes:
                     parts = source_budget.python_sections(
                         p, raw, changes[p]["diff"], min(left, 6000)
@@ -652,6 +681,16 @@ def collect(repo, data, opts, old, related):
         return snippets
 
     data["_supplement"] = supplement
+    if docs and not data.get("focused") and data.get("command") != "incremental":
+        def document_gaps(gap):
+            nonlocal left
+            rows = review_context.gap_definitions(
+                index, gap, data["head"], load, gap_paths(index, gap), min(left, 36000))
+            used = sum(len(row["text"]) for row in rows)
+            left -= used
+            budget["gap_chars"] = used
+            return rows
+        data["_document_gaps"] = document_gaps
 
     def original_line(path, ref, code, line):
         # Only compare the host-selected original revision and a current,
@@ -737,7 +776,7 @@ def collect(repo, data, opts, old, related):
             deferred.append(p)
     if deferred:
         # Keep a targeted read unless the last slot can close the critical set.
-        release = max(0, held - 1)
+        release = max(0, held - (15 if large_docs else 1))
         pending_reads = [
             p
             for p in deferred
@@ -746,6 +785,8 @@ def collect(repo, data, opts, old, related):
         if held and len(pending_reads) == count + held:
             release = held
         chars = max(0, remaining - min(3000, remaining // 3))
+        if large_docs:
+            chars = max(0, remaining - 40000)
         count += release
         left += chars
         held -= release

@@ -14,6 +14,16 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("planning.py", 'matches.get(f["path"], 0)', '0',
+     "test_doc_evidence.DocumentEvidence.test_final_packet_preserves_requested_diff_before_optional_prose"),
+    ("quality_gate.py", 'if not item.get("require_citation"):', "if True:",
+     "test_doc_evidence.DocumentEvidence.test_ambiguous_conclusion_needs_independent_source"),
+    ("review_context.py", "if changed or (docs and RESOURCE.search(current)):", "if changed:",
+     "test_doc_evidence.DocumentEvidence.test_same_content_guides_are_still_evidence"),
+    ("review_context.py", "if len(part) <= limit:", "if True:",
+     "test_doc_evidence.DocumentEvidence.test_no_incomplete_or_invalid_definition"),
+    ("agent.py", 'remaining_tokens -= max(0, min(opts["token_budget"]//3, 105000) - stats.get("verify_reserve",0))', "remaining_tokens -= 0",
+     "test_doc_evidence.DocumentEvidence.test_leave_budget_for_review_and_claim"),
     ("contract_review.py", "if c.lineno < min(hits) and imp in bindings:", "if False:",
      "test_contract_review.Contracts.test_registry_reaches_guard_and_prior_test"),
     ("contract_review.py", 'if arg.arg not in changed:', 'if True:',
@@ -429,7 +439,7 @@ CASES = [
     ),
     (
         "context.py",
-        "release = max(0, held - 1)",
+        "release = max(0, held - (15 if large_docs else 1))",
         "release = 0",
         "test_post65.Budget.test_reclaim_reads",
     ),

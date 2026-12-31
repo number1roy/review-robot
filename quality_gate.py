@@ -106,6 +106,15 @@ def verify(items, packet, records, invoke, path):
         return {}
     rule = (ROOT / "skills/review-verification/SKILL.md").read_text()
     schema = "verify.json"
+    if packet.get("file_scope", {}).get("docs_only") and any(k.startswith("G") for k in items):
+        rule += ("\n纯文档变更须按 gap 涉及的可观察行为核实。逐条对照源码、PR 测试报告和变更文档，"
+                 "同一运行时代码上的实测可支持覆盖到的行为，不能仅因缺少全部实现判为未知。"
+                 "检查提交适用性、输入、实际结果和反例，不得用计划、泛泛自述或历史结果外推。"
+                 "未覆盖的关键边界或存在矛盾仍须 unknown。")
+    if any(v.get("require_citation") for v in items.values()):
+        rule += ("\n对 require_citation 的 G 项，主检视措辞含歧义。逐项检查 gap 的具体契约及反证。"
+                 "判断证据是否支持结论，仍有重要疑问时返回 unknown。仅独立核实充分时返回 resolved，"
+                 "在 citations 逐字引用当前源码的相关完整行和原文件绝对行号，evidence 正面说明依据。")
     if "contract_evidence" in packet and any(k.startswith("S") for k in items):
         schema = "contract_verify.json"
         rule += ("\n独立核实每项。S 与 N 若为同一原因、相同触发和同一修复，S 的 same_as 填对应 N 编号，"
@@ -137,6 +146,16 @@ def proof(check, packet):
     """Keep only citations delivered at the reviewed revision."""
     return [r for r in check.get("citations", []) if planning.valid_resolution(
         dict(r, status="resolved", reason="ok", conclusion="ok"), packet)]
+
+
+def verified_gap(item, verdict, packet):
+    if not verdict or verdict["status"] != "resolved" or not planning.coherent(verdict["evidence"]):
+        return False
+    if not item.get("require_citation"):
+        return True
+    citations = verdict.get("citations", [])
+    return bool(citations and len(proof(verdict, packet)) == len(citations)
+                and any(c["path"] == item["proposal"]["path"] for c in citations))
 
 
 def locate_quotes(rows, packet):
@@ -603,6 +622,8 @@ def apply(
         import agent
         usage = agent.usage.get() or {}
         remaining_tokens = opts["token_budget"] - sum(usage.get(k,0) for k in ("input_tokens","output_tokens"))
+        if data.get("_document_gaps"):
+            remaining_tokens -= min(40000, max(0, remaining_tokens // 3))
         reserved = len(json.dumps([challenge, engine.records], ensure_ascii=False).encode()) + 5000
         packet = verification_packet(data, packet, challenge,
                                      2*min(remaining_tokens,opts["session_input_limit"]) - reserved)
@@ -703,7 +724,7 @@ def apply(
         pending.append("历史问题的主检视初判尚未得到独立确认")
     for ident, item in (proposals or {}).items():
         v = verdicts.get(ident)
-        if not v or v["status"] != "resolved" or not planning.coherent(v["evidence"]):
+        if not verified_gap(item, v, packet):
             pending.append("独立复核未能确认：" + item["gap"])
     positions = {}
     accepted_roots = {}

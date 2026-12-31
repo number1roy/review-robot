@@ -432,7 +432,10 @@ class Delivery(TestCase):
                 service.drain(repo)
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[0]["context"]["contracts"][0]["text"], "单机8卡")
-        self.assertFalse(seen[1]["context"].get("contracts"))
+        current = seen[1]["context"]["contracts"][0]
+        self.assertEqual(current["change"], "identical")
+        self.assertEqual(current["text"], "4卡或8卡")
+        self.assertEqual(current["ref"], HEAD)
         self.assertEqual(repo.post.call_count, 2)
         repo.post_inline.assert_called_once()
         self.assertIn("92/100", repo.post.call_args_list[0].args[1])

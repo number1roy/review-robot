@@ -2,6 +2,21 @@
 
 运行 `python3 -m unittest test_post65 test_post64 test_post63 test_post6 test_post5 test_context_repair test_review_contracts test_pr_regressions test_claim_evidence test_review_materials -v` 检查材料处理。运行 `sh scripts/ci.sh` 执行完整离线回归。现有 CI 按 `test_*.py` 自动发现这些测试，无需 GitCode 凭证、Codex 调用或生产数据库。
 
+## #1110、#1302 文档取证复发回归
+
+执行 `python3 -m unittest test_doc_evidence test_context_repair -v`。使用不同名称的归档、缓存和格式注册样例，覆盖历史导入、别名、间接分派、完整返回、超长分支、同版本与跨版本索引、伪造链接、引文、重复上下文及预算。先确认生产任务实际收到的内容，再分别检查分段请求、主检视、独立核实和最终输出。
+
+| 2026-12-31 固定样本 | 旧版未决问题 | 验收证据 |
+|---|---|---|
+| #1110 `1cba5c40f8e9cf49edb9b750db95d07c85059b6e` | 三份指南仅有路径，设备和卡数未核实 | 对比共同祖先、提交和目标分支。内容相同时仍提供原文，分开正式版与归档配置。保留有依据的文档歧义意见 |
+| #1302 `057fe5f21a879a05f85dd0f97f902f7505e2dcc3` | 专家布局更新截断在返回前，补读耗尽预算 | 核对完整更新函数、传输池、示例调用、缓存实现、量化文件解析和外部接口适用条件，保留独立复核预算 |
+
+开发期以 `406031f7` 为目标分支快照、`c61aaa0f` 为共同祖先，用真实差异、关联材料及本地 Git 对象隔离检视。重复验证时可复用输入一致的模块回复，重新调用变更后的检视环节。模型输出会变化，不把具体分数作为测试断言。线上历史评论不会自动更新。
+
+### 外部接口与边界
+
+[本地接口参考](../api-references.json) 由维护者依据版本化接口说明整理，不从 PR 读取配置，不自动访问任意链接。仅在分段缺口提及对应符号且当前文档差异包含限定调用时提供参考。每个条目须保留来源、适用条件和不适用范围。核查四参数接口时交叉对照 [PyTorch 接口说明](https://www.hiascend.com/doc_center/source/zh/Pytorch/600/apiref/apilist/ptaoplist_000857.html) 和 [CANN 路由公式](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/850/API/aolapi/context/ops-transformer/aclnnMoeInitRouting.md)。签名、版本、输入不适用时不得外推，不代表在目标设备验证通过。
+
 ## #1317、#1318 的跨阶段检视
 
 按 [复发问题验收规则](recurrence.md) 分开核查源码、候选和最终输出。执行 `python3 -m unittest test_contract_review -v`。离线测试使用压缩格式注册、导出前置校验、解析和编码等结构，覆盖别名与遮蔽、已有反例、不同消费者、预算、版本、引文与去重。CI 还会分别禁用前置校验追踪、消费者约束匹配及共享引文要求，确认测试能发现错误。
