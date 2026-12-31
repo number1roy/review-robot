@@ -232,6 +232,9 @@ class Twin:
             data['_cache']=vars(repo).get('evidence_cache')
             data['_fingerprint']=fp
         data['context']=context.collect(repo,data,self.opts,old,related)
+        if isinstance(repo, Repo) and self.opts["investigation"] and str(self.path)!=":memory:" and not integration:
+            import evidence_tools
+            data["_tools"] = evidence_tools.Store.for_task(self.path, repo, data)
         token=review_memory.current.set(memory)
         try:
             import archive_review

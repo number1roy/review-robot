@@ -28,7 +28,7 @@ def fingerprint(kind,head,meta):
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'contract_review.py',ROOT/'sync_review.py',ROOT/'revisions.py',ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'citations.py',ROOT/'citation_repair.json',ROOT/'context.py',ROOT/'review_context.py',ROOT/'api-references.json',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'evidence_tools.py',ROOT/'contract_review.py',ROOT/'sync_review.py',ROOT/'revisions.py',ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'citations.py',ROOT/'citation_repair.json',ROOT/'context.py',ROOT/'review_context.py',ROOT/'api-references.json',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
