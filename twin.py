@@ -234,7 +234,10 @@ class Twin:
         data['context']=context.collect(repo,data,self.opts,old,related)
         token=review_memory.current.set(memory)
         try:
+            import archive_review
+            archive_review.start(data, memory)
             text=self.run(data)
+            archive_review.finish(text, data)
             if integration:
                 sync_review.restore_history(integration,memory)
             stats=agent.usage.get()
@@ -323,7 +326,9 @@ class Twin:
             memory = None
             with self.db:
                 self.db.execute('UPDATE tasks SET sha=?,base=?,materials=?,review_policy=? WHERE repo=? AND task_id=?', (head, base, materials,policy, *key))
-            text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta,related)
+            import archive_review
+            with archive_review.capture(self.path, cid, self.opts):
+                text,memory,advance,kind,fp,artifact=self.generate(repo,n,cmd,head,meta,related)
             agent.remaining(1)
             footer = f'{self.name} · `{head[:10]}`'
             answer = f'{text}\n\n{footer}\n\n{marker}'

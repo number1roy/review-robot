@@ -401,6 +401,8 @@ def collect(repo, data, opts, old, related):
         except (AttributeError, ValueError, KeyError, TypeError, OSError) as exc:
             if getattr(exc, "code", 0) == 429:
                 raise
+    import archive_review
+    archive_review.index(index, complete)
     ctx["present"] = []
     count, left, held, remaining = source_budget.limits(data["files"], opts)
     budget = data["_source_budget"] = dict(
@@ -466,6 +468,7 @@ def collect(repo, data, opts, old, related):
                 sources[p, ref] = None
         else:
             budget["reused"] += 1
+        archive_review.source(p, ref, sources[p, ref])
         return sources[p, ref]
 
     large_docs = (docs and not data["_critical"] and len(paths) > 5

@@ -19,3 +19,4 @@ v5-stage/
 coverage.json
 
 *.revision.json
+.review-archive/

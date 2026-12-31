@@ -50,6 +50,11 @@ def executable(path='auto'):
 
 
 def invoke(prompt, path, schema):
+    import archive_review
+    return archive_review.model(prompt, path, schema, _invoke, usage.get())
+
+
+def _invoke(prompt, path, schema):
     env = {k: os.environ[k] for k in ('HOME', 'PATH', 'TMPDIR', 'LANG', 'CODEX_HOME',
                                      'OPENAI_API_KEY', 'USER') if k in os.environ}
     with tempfile.TemporaryDirectory() as tmp:

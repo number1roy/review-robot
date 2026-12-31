@@ -46,6 +46,9 @@
     "max_model_calls": 10,
     "token_budget": 350000,
     "session_input_limit": 100000,
+    "record_reviews": true,
+    "snapshot_days": 14,
+    "snapshot_mb": 256,
     "cache_context": true
   },
   "quality_gate": {
