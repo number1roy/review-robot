@@ -2,6 +2,8 @@
 
 The commands below install **v6.6.3.post6.5.15**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
 
+Development version post6.5.16 adds resumable reviews for large verified dev merges targeting experimental in GitCode Ascend/MindIE-SD. A new `@alex-ai review` or `@alex-ai recheck` comment continues an unchanged snapshot. Replace alex-ai with your configured name. `review fresh` resets progress. Incomplete coverage blocks scoring and baseline updates.
+
 A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a PR conversation to request a Codex review. The platform displays the account that owns the token. The project is MIT licensed. Codex usage may incur charges.
 
 Version post6.5.15 withholds scores for unresolved P2 verification, checks Python citation scope and preserves manual counterevidence across revisions. It accounts for routing cost on large PRs, checks historical evidence during rechecks and supports [explicit GitCode correction imports](docs/manual-revisions.md). It reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring.

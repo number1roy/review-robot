@@ -28,7 +28,7 @@ def fingerprint(kind,head,meta):
     if kind=='summary':
         paths.extend([ROOT/'summary.json',ROOT/'skills/pr-summary/SKILL.md'])
     else:
-        paths.extend([ROOT/'revisions.py',ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
+        paths.extend([ROOT/'sync_review.py',ROOT/'revisions.py',ROOT/'source_budget.py',ROOT/'adjudication.py',ROOT/'quality_gate.py',ROOT/'context.py',ROOT/'review_context.py',ROOT/'verify.json',ROOT/'review_memory.py'])
         paths.extend(sorted((ROOT/'verification').rglob('*.py')))
         paths.extend(sorted((ROOT/'skills').rglob('*.md')))
         paths.extend([ROOT/'schema.json',ROOT/'inline.py',ROOT/'route.json'])
@@ -160,6 +160,9 @@ def score(db,key,n,report,fp):
         if scope.get('changed_files'):
             summary+=f" · 变更文件全文 {scope['changed_full']}/{scope['changed_files']}"
         lines.append(summary)
+    if report.get("integration"):
+        import sync_review
+        lines.append(sync_review.report(report["integration"]))
     if weight!=100:
         lines.append('按适用项权重折算为百分制。')
     if report['gaps']:

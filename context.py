@@ -362,7 +362,10 @@ def collect(repo, data, opts, old, related):
         or not re.fullmatch("[a-f0-9]{40}", data["head"])
     ):
         return ctx
-    audit = audit_changes(repo, data, opts)
+    if data.get("_sync"):
+        audit = dict(status="verified", changed=len(paths))
+    else:
+        audit = audit_changes(repo, data, opts)
     if audit:
         ctx["tree_audit"] = audit
     history = [
@@ -373,7 +376,7 @@ def collect(repo, data, opts, old, related):
     changes = {f["path"]: f for f in data["files"]}
     choices = list(dict.fromkeys(history + source_budget.rank(data["files"], history)))
     # A complete creation already travels in the diff of a large review.
-    if len(choices) > opts["max_context_files"]:
+    if data.get('_sync') or len(choices) > opts["max_context_files"]:
         choices = [p for p in choices if p in history or not (
             changes[p].get("created") and source_budget.creation(changes[p])
             or changes[p].get("deleted") and not source_budget.critical(changes[p]))]
@@ -420,6 +423,12 @@ def collect(repo, data, opts, old, related):
     ctx["comparison"] = "merge_base" if meta.get("merge_base") else "target_tip_only"
 
     def fetch(p, ref, limit):
+        if data.get("_pinned_read"):
+            import delta
+            try:
+                return data["_pinned_read"](p, ref, limit)
+            except delta.Unavailable:
+                pass  # A historical revision can predate the shallow Git cache.
         cache = vars(repo).get("evidence_cache") if opts["cache_context"] else None
         if cache is None:
             return read(repo, p, ref, limit)

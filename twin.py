@@ -20,6 +20,7 @@ import time
 from urllib.error import HTTPError
 
 import agent
+import sync_review
 import rules
 import adjudication
 import review_memory
@@ -186,7 +187,10 @@ class Twin:
         if stats is not None and not since and cmd!='summary':
             stats.update(manifest=getattr(repo,'manifest',[]),skipped=skipped,
                          diff_chars=sum(len(f['diff']) for f in files),coverage='D')
-        if not files and not since:
+        integration = None
+        if not since and cmd != "summary" and isinstance(repo, Repo) and (cmd == "score" or str(self.path) != ":memory:"):
+            integration = sync_review.detect(self.path,repo,n,meta,head,skipped)
+        if not files and not since and not integration:
             return (prefix+'未获取到可读差异，未评分。请检查文件大小和类型。'),None,False,None,None,None
         data=dict(command=cmd,repository=repo.key,pr=n,head=head,snapshot=meta,files=files,skipped=skipped)
         if skipped and not since:
@@ -213,8 +217,13 @@ class Twin:
         if memory:
             memory.opts=self.opts
         old=memory.previous if memory and not memory.fresh else {}
+        if integration:
+            old = sync_review.attach(data,integration,self.db,memory,fp,self.opts)
+            files,skipped = data["files"],0
+            if stats is not None:
+                stats.update(skipped=0, diff_chars=sum(len(f["diff"]) for f in files))
         contract=reports.fingerprint(kind,'',meta)
-        if cmd=='recheck' and self.opts['focused_recheck'] and not skipped and meta.get('base'):
+        if not integration and cmd=='recheck' and self.opts['focused_recheck'] and not skipped and meta.get('base'):
             focus=efficiency.focus(old,files,contract)
             if focus:
                 data.update(files=focus,focused=True)
@@ -226,6 +235,8 @@ class Twin:
         token=review_memory.current.set(memory)
         try:
             text=self.run(data)
+            if integration:
+                sync_review.restore_history(integration,memory)
             stats=agent.usage.get()
             if stats is not None:
                 stats.update(data.get('_quality',{}))

@@ -297,7 +297,7 @@ def audit(data, packet, module_paths):
     whole = {p for p, text in full.items() if text.strip()}
     whole.update(data.get("_module_full", ()))
     reviewed = {f["path"] for f in packet.get("files", [])} | set(packet.get("module_only", []))
-    whole.update(f["path"] for f in data["files"] if f["path"] in reviewed and creation(f))
+    whole.update(f["path"] for f in data["files"] if f["path"] in reviewed and creation(f) and f["path"] not in packet.get("unread_files", ()))
     whole.update(r["path"] for r in extra if r.get("side") == "head"
                  and r.get("fragment") is False and r.get("text", "").strip())
     expected = data.get("_required_groups", [])
@@ -615,6 +615,10 @@ def compare_citation(path, prior, current, number, code):
     if not code or not 1 <= number <= len(after) or after[number - 1] != code:
         return None
     if not path.endswith((".py", ".pyi")):
+        # Multiple examples may use the same new command. Absence from the
+        # complete old file proves novelty even when the new line repeats.
+        if code not in before and path.lower().endswith((".md", ".mdx", ".rst")):
+            return False
         if after.count(code) != 1:
             return None
         if code not in before:

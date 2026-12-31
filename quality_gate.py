@@ -43,16 +43,17 @@ def filter_reason(f, opts, paths):
 
 def verification_packet(data, packet, items, limit):
     """Rehydrate module-only evidence for challenges within the remaining budget."""
-    if not packet.get("module_only"):
+    if not packet.get("module_only") and not data.get("_sync"):
         return packet
     selected = {v.get("path") for v in items.values()}
+    selected.update(data.get("_sync", {}).get("history", ()))
     selected.update(v["original_anchor"][0] for v in items.values() if v.get("original_anchor"))
     selected.update(p for v in items.values() for p in v.get("test_candidates", []))
     selected.update(r["path"] for m in packet.get("modules", []) for r in m.get("findings", []))
     ctx = dict(packet.get("context", {}), head={}, before={}, fragments=[])
     out = dict(packet, context=ctx, files=[], modules=[
         {k:v for k,v in m.items() if k not in ("findings", "paths")} for m in packet["modules"]])
-    out.pop("module_only")
+    out.pop("module_only", None)
     out["omitted_for_verification"] = [f["path"] for f in data["files"]]
     left = limit - len(json.dumps(out, ensure_ascii=False).encode())
     groups = {}
@@ -61,7 +62,12 @@ def verification_packet(data, packet, items, limit):
     stages = []
     for f in data["files"]:
         p = f["path"]
+        sync = data.get("_sync")
+        if sync and p not in selected and p not in sync["visible"]:
+            continue
         rank = 0 if p in selected else 2 if planning.module(p) in ("framework","operator") else 4
+        if sync and p in sync["history"]:
+            rank = -2
         stages.append((rank, p, "diff", f))
         if p in groups:
             stages.append((rank+1, p, "fragments", groups[p]))
@@ -376,6 +382,8 @@ def apply(
                                   "test_candidates": related_tests(text, previous.get("anchors", {}).get(key),
                                                                    data.get("files", []))}
     paths = {x["path"] for x in data.get("files", [])}
+    if data.get("_sync"):
+        paths &= data["_sync"]["visible"]
     index = {x["path"]: inline.additions(x["diff"]) for x in data.get("files", [])}
     hunks = {}
     if findings:
@@ -509,7 +517,7 @@ def apply(
             and not inline.anchor(index, f)
         ):
             challenge[key] = f
-    if challenge and packet.get("module_only"):
+    if challenge and (packet.get("module_only") or data.get("_sync")):
         import agent
         usage = agent.usage.get() or {}
         remaining_tokens = opts["token_budget"] - sum(usage.get(k,0) for k in ("input_tokens","output_tokens"))
@@ -765,7 +773,10 @@ def apply(
                 continue
             if not v or v["status"] != "open" or conflict(v) or key not in refs:
                 pending.append("跨轮高风险意见尚未核实")
-            elif refs[key] not in rated:
+            elif refs[key] not in rated and not (
+                data.get("_sync") and v.get("chain") == "advice"
+                and candidates[key][0]["category"] == "suggestion"
+            ):
                 pending.append("跨轮高风险意见尚未计入评分")
         for row in answer.get("ratings", []):
             row["refs"] = [display.get(ref, ref) for ref in row["refs"]]

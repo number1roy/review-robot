@@ -14,6 +14,12 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("sync_review.py", "if seen[p] == required[p]", "if True",
+     "test_sync_review.Resume.test_resume_and_refresh"),
+    ("sync_review.py", "if name in plan[\"imported\"]:", "if False:",
+     "test_sync_review.Integration.test_prior_origins"),
+    ("planning.py", 'not (include_p2 and f["severity"] == "P2")', 'True',
+     "test_sync_review.Resume.test_p2_reaches_verification"),
     ("quality_gate.py", 'elif decisions[key] == "unverified" and f["severity"] == "P2":',
      'elif False:', "test_post6515.Verification.test_no_verdict"),
     ("quality_gate.py", 'prior_counterexample=manual["evidence"]', 'prior_counterexample=None',

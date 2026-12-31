@@ -1,12 +1,16 @@
 # Review Robot · ReviewTwin
 
-**当前版本 `v6.6.3.post6.5.15`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
+**已发布版本 `v6.6.3.post6.5.15`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
 `alex-ai` 是可自行命名的命令前缀。平台显示的实际评论作者是令牌所属账号。无需注册同名账号，也无需平台将 @ 识别为有效用户。
 
 [English](README_EN.md) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [架构](docs/architecture.md) · [开发路线](ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
+
+## post6.5.16 开发版
+
+针对 GitCode Ascend/MindIE-SD 合入 dev 的大型 experimental PR，机器人会核对上游来源、优先读取最新差异，并单列上游历史意见。分段未完成时暂不评分，在同一快照下新发 `@alex-ai review` 或 `@alex-ai recheck` 继续。将 alex-ai 替换为配置的名称。`review fresh` 会清空当前范围的分段进度。[适用条件与限制](docs/v6.6.md#大型同步-pr)
 
 ## post6.5.15 更新要点
 

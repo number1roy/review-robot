@@ -2,6 +2,14 @@
 
 运行 `python3 -m unittest test_post65 test_post64 test_post63 test_post6 test_post5 test_context_repair test_review_contracts test_pr_regressions test_claim_evidence test_review_materials -v` 检查材料处理。运行 `sh scripts/ci.sh` 执行完整离线回归。现有 CI 按 `test_*.py` 自动发现这些测试，无需 GitCode 凭证、Codex 调用或生产数据库。
 
+## #1313 大型同步回归
+
+执行 `python3 -m unittest test_sync_review -v`，本地临时 Git 仓覆盖合并来源、双方修改、撤回上游文件、缓存重用与失效、分片、历史归属、汇总超限及 P2 复核。以下另为开发期快照记录，CI 不下载该 PR。
+
+- 目标 92e22aade8，合入点 406031f7f7，HEAD 2f7dbca8c6。Git 按重命名识别得到 2623 个路径，2451 个与上游一致，172 个独立文件。该口径与平台清单的 2603 项不同。
+- 首轮真实模型覆盖最新差异 9/9，完整分段 5/172。独立复核确认 FLUX.2 README 的四处路径已修正。10 条上游历史意见单列。补做独立复核后，4 条 P2 候选中 2 条通过发布条件，2 条未核实。未向 PR 写入。
+- 固定真实差异、模拟模型响应，15 轮完成 29 段、172 个文件。此项仅验证调度和覆盖计数，不能据此给 PR 打分或预计实际模型轮次。未执行 PR 代码或设备测试。
+
 ## 固定案例
 
 | 来源与提交 | 回放输入 | 预期行为 |

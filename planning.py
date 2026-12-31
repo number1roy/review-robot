@@ -384,6 +384,7 @@ def summarize(
                 facts.append(fact)
         body = dict(
             files=batch,
+            **({"integration": packet["integration"]} if packet.get("integration") else {}),
             file_scope=dict(
                 scope,
                 batch_index=index,
@@ -675,15 +676,21 @@ def coverage(data, answer, uncertain, info=None):
     return "A"
 
 
-def carry_risks(answer, stages):
+def carry_risks(answer, stages, include_p2=False):
     """Keep final N indices stable. Earlier high-risk evidence gets its own challenge."""
     final = answer["findings"]
     protected = {}
     count = len(final)
     for stage in stages:
         for f in stage["findings"]:
-            if f["severity"] not in ("P0", "P1"):
+            if f["severity"] not in ("P0", "P1") and not (include_p2 and f["severity"] == "P2"):
                 continue
+            if include_p2 and f["severity"] == "P2" and any(
+                x["path"] == f["path"] and x["root"] and x["root"] == f["root"]
+                and x["severity"] <= "P2" and x["line"] == f["line"]
+                for x in final[:count]
+            ):
+                continue  # Main P2 already receives an independent challenge.
             if f not in final:
                 final.append(f)
             i = final.index(f) + 1
