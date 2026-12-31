@@ -27,6 +27,10 @@ class Efficiency(TestCase):
         stats["input_tokens"] = 0
         self.assertFalse(available(stats, 1))
         self.assertTrue(available(stats))
+        stats.update(verify_reserve=65,input_tokens=40)
+        self.assertFalse(available(stats,stage="module",estimate=5))
+        self.assertTrue(available(stats,stage="citation_repair",estimate=5))
+        self.assertFalse(available(stats,stage="citation_repair",estimate=61))
 
     def test_route_cache(self):
         d = dict(

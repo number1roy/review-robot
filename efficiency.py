@@ -29,7 +29,7 @@ def available(stats, reserve=0, stage="", estimate=0):
     reserved = stats.get("verify_reserve", 0)
     used = stats.get("input_tokens", 0) + stats.get("output_tokens", 0)
     # Reservation is part of the total, never an additional allowance.
-    if stage in ("review", "incremental", "verify"):
+    if stage in ("review", "incremental", "verify", "citation_repair"):
         return used < budget and used + estimate <= budget
     return used + estimate < budget - reserved
 

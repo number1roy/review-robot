@@ -14,6 +14,14 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("investigation.py", 'r["ref"] != packet.get("snapshot", {}).get(r["side"])', 'False',
+     "test_67.Tools.test_no_wrong_side_proof"),
+    ("investigation.py", 'used + cost > total * 30 // 100', 'False',
+     "test_67.Tools.test_reserve"),
+    ("investigation.py", 'any(updated.get(k) != answer.get(k) for k in ("findings", "followup", "claims"))', 'False',
+     "test_67.Tools.test_followup_preserves_findings_and_requires_proof"),
+    ("archive_review.py", 'or call["prompt"] != prompt', '',
+     "test_67.Archive.test_isolation"),
     ("citations.py", "if ref and key != ref:", "if False:",
      "test_citations.Evidence.test_pinned_delivery"),
     ("citations.py", 'if len(hits) == 1 and row["line"] not in hits:', "if False:",

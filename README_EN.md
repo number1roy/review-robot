@@ -1,10 +1,12 @@
 # Review Robot
 
-The commands below install **v6.6.3.post6.5.23**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
+The commands below install **v6.7.5**. See [configuration and evaluation](docs/v6.6.md) and [upgrade and rollback](docs/upgrade.md).
+
+Version 6.7.5 searches pinned source, callers and tests when questions arise. Run `.venv/bin/python regression.py live --pr 1302 --repo 0` for an isolated review using current platform data and model quota. Only the production listener publishes. Recordings in `.review-archive/` include private code, prompts and responses. Protect them like the database. Set `review.record_reviews` to false to stop recording. The default retention is 14 days and 256 MiB per database, enforced on writes.
 
 The host resolves verbatim quotes against the delivered revision, using fragment IDs, adjacent lines and Python ASTs. Independent verification tracks required evidence per claim. The optional `quality_gate.citation_repair` setting allows one bounded choice among ambiguous source matches. Existing sessions and databases need no migration.
 
-Use `@alex-ai review fresh` to rerun a full review with post6.5.23. With independent verification enabled, `review.doc_gap_retry` (default `true`) allows one additional check of unresolved documentation gaps when new source evidence is available. It uses the same task budgets. Set it to `false` to disable that call. Markdown reviews prioritize linked guides, examples and implementation evidence requested by module reviews. Unresolved critical gaps still block scoring. With independent verification enabled and enough budget, Python registry and cross-file condition changes may trigger one extra model call to check callers, backend constraints and existing tests. No configuration change is required.
+Use `@alex-ai review fresh` to rerun a full review with 6.7.5. With independent verification enabled, `review.doc_gap_retry` (default `true`) allows one additional check of unresolved documentation gaps when new source evidence is available. It uses the same task budgets. Set it to `false` to disable that call. Markdown reviews prioritize linked guides, examples and implementation evidence requested by module reviews. Unresolved critical gaps still block scoring. With independent verification enabled and enough budget, Python registry and cross-file condition changes may trigger one extra model call to check callers, backend constraints and existing tests. No configuration change is required.
 
 Version post6.5.16 adds resumable reviews for large verified dev merges targeting experimental in GitCode Ascend/MindIE-SD. A new `@alex-ai review` or `@alex-ai recheck` comment continues an unchanged snapshot. Replace alex-ai with your configured name. `review fresh` resets progress. Incomplete coverage blocks scoring and baseline updates.
 
@@ -12,7 +14,7 @@ A self-hosted PR reviewer for GitHub and GitCode. Mention a configured name in a
 
 Version post6.5.15 withholds scores for unresolved P2 verification, checks Python citation scope and preserves manual counterevidence across revisions. It accounts for routing cost on large PRs, checks historical evidence during rechecks and supports [explicit GitCode correction imports](docs/manual-revisions.md). It reports diff, critical evidence and full-file coverage separately. Complete structural excerpts can qualify for grade A. Missing required evidence still blocks scoring.
 
-## Using post6.5.23
+## Using 6.7.5
 
 This version adjusts the source budget to the size of changed files, checks selected Python callers and allows up to two targeted evidence retries. Existing configuration limits still apply. Before upgrading, stop the old instance and back up the configuration, SQLite databases and session directories.
 
@@ -25,7 +27,7 @@ Coverage grade B can mean that the reviewer used structured source excerpts even
 Use macOS or Linux with Python 3.9+, venv, Git 2.25+ and a signed-in Codex CLI. The CLI must support structured output, ephemeral runs and session resume. Provide a token for the target platform with repository and PR read access. Publishing requires both conversation and inline comment permissions.
 
 ```bash
-git clone --branch v6.6.3.post6.5.23 --single-branch https://github.com/number1roy/review-robot.git
+git clone --branch v6.7.5 --single-branch https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py --check
 python3 deploy.py

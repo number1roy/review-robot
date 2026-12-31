@@ -161,7 +161,7 @@ class Claims(TestCase):
         from options import options
         from unittest.mock import Mock
         p = packet("if one:\n    send(value)\nelse:\n    send(value)")
-        for mode in ("ok","disabled","timeout","budget","oversize","bad","duplicate"):
+        for mode in ("ok","disabled","timeout","budget","oversize","bad","duplicate","post_verify","pending","low"):
             c = citations.Index(p).resolve(dict(path="route.py",quote="send(value)",role="required"))
             self.assertEqual(c["citation_error"],"CITATION_AMBIGUOUS")
             choices = [dict(id="G1/0",choice=2 if mode!="bad" else 3)]
@@ -171,9 +171,14 @@ class Claims(TestCase):
             if mode=="oversize":opts["citation_repair_input_limit"]=10
             if mode=="timeout":mock.side_effect=TimeoutError()
             stats = dict(calls=9 if mode=="budget" else 1)
+            items = {"G1":dict(proposal=dict(conclusion="first branch"))}
+            if mode in ("post_verify","pending","low"):
+                stats.update(verify_reserve=65000,input_tokens=320000 if mode=="low" else 291566)
+            if mode=="pending":
+                items["G2"]=dict(proposal=dict(conclusion="unverified"))
             errors = citations.repair({"G1":dict(status="resolved",citations=[c])},
-                {"G1":dict(proposal=dict(conclusion="first branch"))},p,mock,None,stats,opts)
-            self.assertEqual(c["line"],2 if mode=="ok" else 0)
-            self.assertEqual(mock.call_count,int(mode not in ("disabled","budget","oversize")))
+                items,p,mock,None,stats,opts)
+            self.assertEqual(c["line"],2 if mode in ("ok","post_verify") else 0)
+            self.assertEqual(mock.call_count,int(mode not in ("disabled","budget","oversize","pending","low")))
             if mode=="timeout":self.assertEqual(errors["G1"],"VERIFICATION_TIMEOUT")
             if mode=="budget":self.assertEqual(errors["G1"],"VERIFICATION_BUDGET")

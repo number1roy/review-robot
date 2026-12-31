@@ -131,6 +131,8 @@ def verify(items, packet, records, invoke, path):
     rule = (ROOT / "skills/review-verification/SKILL.md").read_text()
     schema = "verify.json"
     if packet.get("file_scope", {}).get("docs_only") and any(k.startswith("G") for k in items):
+        rule += ("参数表删减不证明整篇文档遗漏。判断使用限制丢失前核查 scope=document 和其他段落，"
+                 "若同页其他位置有等价规则，不按缺陷扣分。无法确认全文遗漏时不能发布遗漏意见。")
         rule += ("\n纯文档变更须按 gap 涉及的可观察行为核实。逐条对照源码、PR 测试报告和变更文档，"
                  "同一运行时代码上的实测可支持覆盖到的行为，不能仅因缺少全部实现判为未知。"
                  "检查提交适用性、输入、实际结果和反例，不得用计划、泛泛自述或历史结果外推。"
@@ -775,7 +777,7 @@ def apply(
         remaining_tokens = opts["token_budget"] - sum(usage.get(k,0) for k in ("input_tokens","output_tokens"))
         if data.get("_document_gaps"):
             remaining_tokens -= min(40000, max(0, remaining_tokens // 3))
-        reserved = len(json.dumps([challenge, engine.records], ensure_ascii=False).encode()) + 5000
+        reserved = len(json.dumps([challenge, engine.records], ensure_ascii=False).encode()) + 6500
         packet = verification_packet(data, packet, challenge,
                                      2*min(remaining_tokens,opts["session_input_limit"]) - reserved)
     verdicts = {}
@@ -822,6 +824,9 @@ def apply(
             errors.update(sources.repair(verdicts, proposals, packet, invoke, path, agent.usage.get(), opts))
             try:
                 retry_document_gaps(data, packet, proposals, verdicts, opts, invoke, path)
+                if data.get("_tools") and opts["investigation"]:
+                    import investigation
+                    investigation.revisit(data,packet,proposals,verdicts,invoke,path,agent.usage.get(),opts)
             except agent.RateLimited:
                 raise
             except (efficiency.BudgetExceeded, ValueError, KeyError, RuntimeError,

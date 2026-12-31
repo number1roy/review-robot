@@ -165,6 +165,24 @@ def compatible(row, lines, i, symbol, trees):
             trees[key] = list(ast.walk(ast.parse(textwrap.dedent("".join(lines)))))
         except (SyntaxError, ValueError, RecursionError, OverflowError):
             trees[key] = []
+            # A search window may start or end in a different statement.
+            # Accept only complete definitions and call statements inside this window.
+            if len(lines)<=100:
+                for a,line in enumerate(lines):
+                    definition = re.match(r"\s*(?:async\s+def|class|def)\s+",line)
+                    call = re.match(r"\s*(?:\w+\s*=\s*|return\s+)?[\w.]+\s*\(", line)
+                    if not (definition or call):
+                        continue
+                    indent=len(line)-len(line.lstrip())
+                    b=next((n for n in range(a+1,len(lines)) if lines[n].strip()
+                            and len(lines[n])-len(lines[n].lstrip())<=indent),len(lines))
+                    if call and b < len(lines) and lines[b].strip().startswith(")"):
+                        b += 1
+                    try:
+                        node=ast.parse(textwrap.dedent("".join(lines[a:b])))
+                    except (ValueError,SyntaxError,RecursionError,OverflowError):
+                        continue
+                    trees[key].extend(ast.walk(ast.increment_lineno(node,a)))
     nodes = [n for n in trees[key] if getattr(n, "lineno", 0) <= i+1 <= (getattr(n, "end_lineno", 0) or 0)]
     if owner and owner != symbol:
         enclosing = [n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
@@ -292,8 +310,13 @@ def repair(verdicts, items, packet, invoke, path, stats, opts):
     cost = (len(prompt.encode())+1)//2
     def failed(code):
         return {todo[k][0]:code for k in requests}
+    # The main verification has already run. Reserve a full retry only if
+    # another proposal is still waiting for a verdict.
+    reserve = max(60000, (stats or {}).get("verify_reserve", 0))
+    if all(verdicts.get(k, {}).get("status") == "resolved" for k in items):
+        reserve = min(reserve, 35000)
     if (cost > min(opts["citation_repair_input_limit"], opts["session_input_limit"])
-            or not efficiency.available(stats, 1, "verify", cost + max(60000,(stats or {}).get("verify_reserve",0)))):
+            or not efficiency.available(stats, 1, "verify", cost + reserve)):
         return failed("VERIFICATION_BUDGET")
     try:
         picks = invoke(prompt, path, "citation_repair.json")["choices"]

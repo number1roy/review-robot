@@ -699,7 +699,7 @@ def collect(repo, data, opts, old, related):
             rows = review_context.gap_definitions(
                 index, gap, data["head"], load, paths, min(left, max(46000, doc_reserve - 18000)), exclude or (),
                 max_paths=min(13, max(10, count - 3)) if large_docs and exclude is None else 12)
-            if large_docs and rows and exclude is None:
+            if large_docs and exclude is None:
                 # Documented modes can dispatch to a module, not a same-named function.
                 docs_text = "\n".join(f["diff"] for f in data["files"])
                 linked = list(review_context.mode_sources(

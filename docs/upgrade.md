@@ -1,8 +1,10 @@
-# 从 V5 或较早的 V6 升级到 v6.6.3.post6.5.23
+# 从 V5 或较早的 V6 升级到 v6.7.5
 
 适用于通过 Git 部署、使用默认 config.json 的实例。自定义配置的数据库文件名随配置文件的主名变化。先在原目录执行命令，确认操作的是实际服务目录。
 
 本次升级沿用原有 SQLite 表和会话。完整更新代码、JSON 响应格式及内置复核规则，勿仅复制 Python 文件。升级后按新版规则生成评分缓存，旧评论保持原样。
+
+v6.7.5 沿用数据库与已有会话。请同步新工具和 JSON 文件，确保服务可运行 Git。升级后首次按需拉取只读 Git 对象。本地 `.review-archive/` 包含私有材料，迁移时单独安全保管。回滚前移除旧版不识别的新增配置键。参阅[只读验收与配置](v6.7.md)。
 
 ## 1. 停止并备份
 
@@ -29,8 +31,8 @@ echo "$backup"
 ## 2. 在新目录验证
 
 ```bash
-new="$HOME/review-robot-6.6.3.post6.5.23"
-git clone --branch v6.6.3.post6.5.23 --single-branch https://github.com/number1roy/review-robot.git "$new"
+new="$HOME/review-robot-6.7.5"
+git clone --branch v6.7.5 --single-branch https://github.com/number1roy/review-robot.git "$new"
 cp "$backup/config.json" "$new/"
 for db in config.live.sqlite config.preview.sqlite; do
   if test -f "$backup/$db"; then cp "$backup/$db" "$new/"; fi

@@ -1,12 +1,18 @@
 # Review Robot · ReviewTwin
 
-**已发布版本 `v6.6.3.post6.5.23`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
+**已发布版本 `v6.7.5`** · [首次部署](#快速部署) · [从旧版升级](docs/upgrade.md) · [命令速查](#命令与行为) · [配置与验证](docs/v6.6.md)
 
 在 GitHub 或 GitCode 的 PR 主讨论区发送 `@alex-ai review`，本机服务就会调用 Codex 检视代码，优先把问题写在对应的新增行，并在主评论中给出五维评分和扣分依据。支持复检、增量检视、变更摘要和独立评分。无需公网服务器、Webhook 或机器人订阅。项目代码采用 [MIT](LICENSE) 许可，Codex 用量按所用账号计费。
 
 `alex-ai` 是可自行命名的命令前缀。平台显示的实际评论作者是令牌所属账号。无需注册同名账号，也无需平台将 @ 识别为有效用户。
 
 [English](README_EN.md) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [架构](docs/architecture.md) · [开发路线](ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
+
+## v6.7.5 使用指南
+
+沿用现有配置，向 PR 发送一条新的 `@alex-ai review fresh` 顶层评论。请将 alex-ai 替换为配置中的分身名称。检视过程中可按疑问查找调用方、测试及其他段落，比较当前 PR、目标分支与共同祖先。引文和关键结论仍需核实。
+
+默认在服务本地保存检视原文和调查记录。私人目录 `.review-archive/` 应与数据库一样保护。只读验证最新 PR 可用 `.venv/bin/python regression.py live --pr 1302 --repo 0`，需要仓库读取权限和模型额度，不回写评论。详见[调查、回放、成本和限制](docs/v6.7.md)。
 
 ## post6.5.23 更新要点
 
@@ -41,7 +47,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 
 使用当前源码时，`score` 分开显示已读差异、关键源码、关键证据和变更文件全文。完整的结构片段可以满足关键证据要求。例如 3 个变更文件中有 2 个送入全文，另 1 个送入完整结构片段，并覆盖 1 个必需的外部调用文件时，可能显示“关键证据 4/4 · 变更文件全文 2/3”。此时可以得到 A。必要证据缺失时仍暂停评分。详见[覆盖规则](docs/v6.6.md)。
 
-## post6.5.23 使用要点
+## 检视与复核
 
 本版改进了小改动涉及大型 Python 文件时的检视。服务会按关键源码大小调整读取额度，检查可定位的共享函数调用方，必要时最多补读两轮。默认配置自动启用这些能力，已有配置中的较小上限仍然生效。
 
@@ -56,7 +62,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 
 **如何看覆盖等级**　A 表示没有记录到材料缺口或裁剪。B 表示使用了源码片段，或有辅助材料未完整送达。即使关键源码为 `3/3`，使用完整的 Python 结构片段也可能得到 B。C 表示检视不完整或有评分项待核实。D 表示没有可读差异。覆盖等级衡量材料完整程度，与百分制代码评分分开计算。
 
-升级前先按[升级指南](docs/upgrade.md)停机并备份配置、数据库和会话目录。安装后在项目目录执行 `.venv/bin/python -c "import adjudication; print(adjudication.VERSION)"`，应输出 `6.6.3.post6.5.23`。使用后台服务时还要核对其启动目录，避免继续使用旧代码。
+升级前先按[升级指南](docs/upgrade.md)停机并备份配置、数据库和会话目录。安装后在项目目录执行 `.venv/bin/python -c "import adjudication; print(adjudication.VERSION)"`，应输出 `6.7.5`。使用后台服务时还要核对其启动目录，避免继续使用旧代码。
 
 ## 快速部署
 
@@ -73,7 +79,7 @@ P2 问题独立复核超时、预算耗尽或缺少有效结论时，机器人�
 ### 2. 启动向导
 
 ```bash
-git clone --branch v6.6.3.post6.5.23 --single-branch https://github.com/number1roy/review-robot.git
+git clone --branch v6.7.5 --single-branch https://github.com/number1roy/review-robot.git
 cd review-robot
 python3 deploy.py
 ```

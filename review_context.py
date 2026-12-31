@@ -291,10 +291,27 @@ def document_lines(files, gap, head, load, limit):
     keywords.update(t.split("_")[0].upper() for t in terms if "_" in t and len(t.split("_")[0]) >= 4)
     paths = [f["path"] for f in files if f["path"].lower().endswith((".md", ".mdx", ".rst"))
              and not f.get("deleted")
-             and posixpath.splitext(posixpath.basename(f["path"]))[0].lower() in terms]
+             and (posixpath.basename(f["path"]) in gap or
+                  posixpath.splitext(posixpath.basename(f["path"]))[0].lower() in terms)]
     terms.update(t.lower() for t in keywords)
     paths.sort(key=lambda p: (p not in gap, posixpath.basename(p) not in gap,
                               "_" not in posixpath.basename(p), posixpath.basename(p)))
+    removed={}
+    normalized=gap.lower().replace("_","")
+    for f in files:
+        for line in f.get("diff","").splitlines():
+            match=re.match(r"^-\s*\|\s*\x60?(\w{4,})\x60?\s*\|",line)
+            if not match:
+                continue
+            root=match[1].split("_")[0]
+            acronym=re.search(r"\b"+re.escape(root.upper())+r"\b",line)
+            if match[1].lower().replace("_","") in normalized or acronym:
+                stem=match[1].lower().split("_")[0]
+                if len(stem)>=4:
+                    removed.setdefault(f["path"],set()).add(stem)
+                    if not f.get("deleted") and f["path"].lower().endswith((".md",".mdx",".rst")) and f["path"] not in paths:
+                        paths.append(f["path"])
+    paths.sort(key=lambda p:p not in removed)
     for path in paths[:4]:
         if limit <= 0:
             return
@@ -304,9 +321,12 @@ def document_lines(files, gap, head, load, limit):
         lines = source_budget.physical_lines(text)
         ranked = []
         for n, line in enumerate(lines, 1):
-            hits = terms & words(line)
-            if hits:
-                ranked.append((-sum(3 if t.upper() in keywords else 1 for t in hits), n, line))
+            tokens=words(line)
+            hits = terms & tokens
+            anchors=removed.get(path,set()) & tokens
+            if hits or anchors:
+                score=sum(3 if t.upper() in keywords else 1 for t in hits)+6*len(anchors)
+                ranked.append((-score,n,line))
         space = min(1600, limit)
         for _, n, line in sorted(ranked)[:3]:
             if len(line) <= space:

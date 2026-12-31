@@ -252,9 +252,8 @@ def render(answer, partial, data=None):
         gaps.append("- " + answer["gap"])
     if points is None and data and data.get("_quality",{}).get("investigation_states"):
         import investigation
-        for status in dict.fromkeys(data["_quality"]["investigation_states"].values()):
-            if status in investigation.MESSAGES:
-                gaps.append("- "+investigation.MESSAGES[status])
+        for reason in investigation.explain(data["_quality"]):
+            gaps.append("- "+reason)
     if points is None and not gaps:
         gaps.append('- '+(answer.get('gap') or '关键证据不足，无法确定总分。'))
     if gaps:
@@ -438,6 +437,9 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     if modules:
         if data.get("_document_gaps"):
             gaps = " ".join(m["gap"] for m in modules if m.get("gap_id"))
+            if data.get("_tools") and prose:
+                candidates = [r for m in modules for r in m.get("findings",[]) if r.get("severity") in ("P0","P1","P2")]
+                gaps += "".join(" "+r["path"]+" "+r.get("title","") for r in candidates[:4])
             if gaps:
                 external = review_context.api_references(data["files"], gaps)
                 if external:
