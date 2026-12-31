@@ -14,6 +14,12 @@ SCOPE = (
 )
 LIMITS = "test_review_contracts.Limits."
 CASES = [
+    ("contract_review.py", "if c.lineno < min(hits) and imp in bindings:", "if False:",
+     "test_contract_review.Contracts.test_registry_reaches_guard_and_prior_test"),
+    ("contract_review.py", 'if arg.arg not in changed:', 'if True:',
+     "test_contract_review.Contracts.test_new_mode_against_documented_consumer"),
+    ("quality_gate.py", 'return bool(cited(a) & cited(b))', 'return True',
+     "test_contract_review.Contracts.test_duplicate_requires_shared_proof_and_verdict"),
     ("sync_review.py", "if seen[p] == required[p]", "if True",
      "test_sync_review.Resume.test_resume_and_refresh"),
     ("sync_review.py", "if name in plan[\"imported\"]:", "if False:",

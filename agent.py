@@ -53,6 +53,16 @@ def invoke(prompt, path, schema):
                                      'OPENAI_API_KEY', 'USER') if k in os.environ}
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / 'answer.json'
+        schema_file = ROOT/schema
+        if schema == "contract_verify.json":
+            # Extend the verification response only for two-reader comparisons.
+            spec = json.loads((ROOT/"verify.json").read_text())
+            item = spec["properties"]["checks"]["items"]
+            item["required"].append("same_as")
+            item["properties"]["same_as"] = {"type":"string"}
+            schema_file = Path(tmp)/schema
+            schema_file.write_text(json.dumps(spec))
+            schema = "verify.json"
         memory = review_memory.current.get() if schema in ('schema.json','incremental.json') else None
         if memory and memory.ephemeral:
             memory=None
@@ -70,7 +80,7 @@ def invoke(prompt, path, schema):
             cmd += ['--json']
             if not memory:
                 cmd.append('--ephemeral')
-            cmd += ['--output-schema',str(ROOT/schema),'-o',str(out)]
+            cmd += ['--output-schema',str(schema_file),'-o',str(out)]
             if sid:
                 cmd.append(review_memory.thread_id(sid))
             cmd.append('-')
@@ -396,12 +406,19 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
                 batches = batches[:-1]
     if len(batches)>1 and not incremental and efficiency.available(usage.get(),len(batches)+1):
         modules=planning.summarize(packet,batches,selected,rules,path,invoke,common_rules,stats,opts["session_input_limit"],delivered,data.setdefault("_module_full",set()))
+    # Use file-relative indices instead of copying every selected kernel twice.
+    refs=[dict(path=h['path'],ordinal=h['ordinal'],header=h['hunk'].partition('\n')[0][:100]) for h in selected]
+    if data.get("_contract_plan") and not modules and not sync:
+        import contract_review
+        modules = contract_review.independent(data,packet,opts,stats,invoke,path,delivered,
+            rules[len(common_rules):] if selected else "", refs)
+        if modules:
+            packet["contract_evidence"] = data["_contract_plan"]["evidence"]
+            prompt += "contract_evidence 为固定提交的调用方、定义及测试候选。须检查候选反证，区分后端映射和入口可达。对照 constraint 给出的原文逐个追踪新取值能否进入各后端，须确认调用关系。测试方法数不代表实际通过数。\n"
     if modules:
         packet['modules']=modules
         prompt += ('modules 是各分段候选与接口契约。结合原始差异核实每条候选、检查跨模块调用与注册、'
                    '上游校验与测试；相同根因统一用责任文件路径::根因，统一评分。未解决的关键缺口必须标 partial。\n')
-    # Use file-relative indices instead of copying every selected kernel twice.
-    refs=[dict(path=h['path'],ordinal=h['ordinal'],header=h['hunk'].partition('\n')[0][:100]) for h in selected]
     if refs:
         prompt += 'selected_operator_hunks 中 ordinal 为文件内从 0 起的 diff 段序号，按行首 @@ 分段，含非空前导段。\n'
     prompt += 'module_only 仅有模块检视结果，须核对跨模块契约。unread_files 未读，禁止推断已覆盖。\n'
@@ -465,7 +482,7 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
     history=memory.previous if memory else {}
     if incremental:
         history=dict(history,open=previous['open'])
-    risks=planning.carry_risks(answer,stages,include_p2=bool(sync))
+    risks=planning.carry_risks(answer,stages,include_p2=bool(sync or packet.get('contract_evidence') is not None))
     pending,proposals=planning.gap_review(packet,answer)
     if not incremental:
         audit=adjudication.inspect(answer,data,packet,prompt,rules,{} if memory and memory.fresh else history,stats)

@@ -774,6 +774,14 @@ def collect(repo, data, opts, old, related):
                 add(path, "head")
     from planning import dependencies
 
+    if (raw and opts["independent_verification"] and opts["max_model_calls"] >= 4
+            and not data.get("_sync") and not data.get("skipped") and count):
+        import contract_review
+        plan = contract_review.discover(changes, raw, index, load, data["head"],
+            min(30000, max(0, opts["max_extra_context_chars"] - budget["max_chars"])))
+        if plan:
+            data["_contract_plan"] = plan
+
     # Read the changed side first. Use the remaining allowance for its callers and contracts.
     callers = {row["path"] for row in ctx.get("contracts", []) if row.get("caller")}
     candidates = dependencies(set(paths), index)
@@ -812,6 +820,22 @@ def collect(repo, data, opts, old, related):
     budget["initial_chars"] = budget["max_chars"] - left
     if raw:
         optional = source_budget.auxiliary_groups(changes, raw, sources, data["head"], required_groups)
+
+        if data.get("_contract_plan"):
+            # Reserve complete mandatory groups first, including any discovered
+            # while probing adjacent modules. Never spend their budget twice.
+            mandatory = sum(len(row["text"]) for group in required_groups for row in group
+                            if row not in ctx.get("contracts", ()))
+            room = opts["max_extra_context_chars"] - budget["max_chars"] - mandatory
+            plan = data["_contract_plan"]
+            retained = []
+            for row in plan["evidence"]:
+                if len(row["text"]) <= room:
+                    retained.append(row)
+                    room -= len(row["text"])
+            plan["evidence"] = retained
+            budget["linked_chars"] = sum(len(x["text"]) for x in retained)
+            budget["max_chars"] += budget["linked_chars"]
 
         def refill(sent, fits):
             # No additional reads. Reuse the reserve after routing and module

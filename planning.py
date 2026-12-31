@@ -727,7 +727,7 @@ def valid_resolution(row, packet):
             return True
     contracts = [
         f
-        for f in ctx.get("contracts", [])
+        for f in [*ctx.get("contracts", []), *packet.get("contract_evidence", [])]
         if packet.get("head") and f.get("ref") == packet["head"]
     ]
     for f in [*ctx.get("fragments", []), *contracts, *packet.get("supplement", [])]:

@@ -43,7 +43,7 @@ def filter_reason(f, opts, paths):
 
 def verification_packet(data, packet, items, limit):
     """Rehydrate module-only evidence for challenges within the remaining budget."""
-    if not packet.get("module_only") and not data.get("_sync"):
+    if not packet.get("module_only") and not data.get("_sync") and "contract_evidence" not in packet:
         return packet
     selected = {v.get("path") for v in items.values()}
     selected.update(data.get("_sync", {}).get("history", ()))
@@ -76,6 +76,19 @@ def verification_packet(data, packet, items, limit):
     for _, p, kind, value in sorted(stages, key=lambda stage: stage[:2]):
         cost = len(json.dumps(value, ensure_ascii=False).encode()) + len(p.encode()) + 12
         if cost > left:
+            if kind == "fragments" and "contract_evidence" in packet:
+                # Preserve individual functions if the entire file group cannot fit.
+                anchors = [r["start"] for r in packet["contract_evidence"]
+                           if r["path"] == p and r.get("role") == "constraint"]
+                def priority(row):
+                    first = row["start"]
+                    linked = any(first <= n < first + len(row["text"].splitlines()) for n in anchors)
+                    return (row["side"] != "head", not linked, -len(row["text"]))
+                for row in sorted(value, key=priority):
+                    size = len(json.dumps(row, ensure_ascii=False).encode()) + 2
+                    if size <= left:
+                        ctx["fragments"].append(row)
+                        left -= size
             continue
         if kind == "diff":
             out["files"].append(value)
@@ -92,12 +105,23 @@ def verify(items, packet, records, invoke, path):
     if not items:
         return {}
     rule = (ROOT / "skills/review-verification/SKILL.md").read_text()
+    schema = "verify.json"
+    if "contract_evidence" in packet and any(k.startswith("S") for k in items):
+        schema = "contract_verify.json"
+        rule += ("\n独立核实每项。S 与 N 若为同一原因、相同触发和同一修复，S 的 same_as 填对应 N 编号，"
+                 "即使措辞或等级不同。其余填空串。相同行的不同触发条件分开保留。"
+                 "contract_evidence 中 ref 等于 head 的正文是当前源码，start 是原文件行号。"
+                 "对跨文件问题逐项引用最少充分证据，每条引文均须逐字对应原文与绝对行号。")
     prompt = (
         rule
         + "\n"
         + json.dumps(dict(items=items, pr=packet, local=records), ensure_ascii=False)
     )
-    checks = invoke(prompt, path, "verify.json")["checks"]
+    checks = invoke(prompt, path, schema)["checks"]
+    if "contract_evidence" in packet:
+        for check in checks:
+            if check.get("status") == "open" and check["id"].startswith(("N","S")):
+                check["citations"] = locate_quotes(check.get("citations", []), packet)
     counts = Counter(c["id"] for c in checks)
     return {
         c["id"]: c
@@ -115,13 +139,71 @@ def proof(check, packet):
         dict(r, status="resolved", reason="ok", conclusion="ok"), packet)]
 
 
+def locate_quotes(rows, packet):
+    """A consecutive block can establish a shared offset with stronger evidence."""
+    result = [locate_quote(c, packet) for c in rows]
+    if not packet.get("head"):
+        return result
+    for i in range(1, len(rows)):
+        a, b = rows[i-1:i+1]
+        if (a["path"] != b["path"] or a["line"] < 1 or b["line"] != a["line"] + 1
+                or min(len(c["code"].strip()) for c in (a,b)) < 16
+                or proof(dict(citations=[a,b]), packet)):
+            continue
+        def offsets(c):
+            nearby = [dict(c,line=c["line"]+d) for d in range(-3,4)]
+            return {r["line"] - c["line"] for r in proof(dict(citations=nearby),packet)}
+        left, right = offsets(a), offsets(b)
+        if len(left) == 1 and left == right:
+            delta = next(iter(left))
+            result[i-1:i+1] = [dict(c,line=c["line"]+delta) for c in (a,b)]
+    return result
+
+
+def locate_quote(row, packet):
+    """Correct a one-line counting error only for a locally unique verbatim quote."""
+    line = row.get("line")
+    if (type(line) != int or line < 1 or not packet.get("head")
+            or len(row.get("code", "").strip()) < 16 or proof(dict(citations=[row]), packet)):
+        return row
+    nearby = [dict(row, line=n) for n in range(max(1, line-3), line+4) if n != line]
+    hits = proof(dict(citations=nearby), packet)
+    return hits[0] if len(hits) == 1 and abs(hits[0]["line"] - line) == 1 else row
+
+
+def same_contract_issue(key, other, verdicts, candidates):
+    """Only combine independently supported pairs across readers."""
+    source, main = (key, other) if key.startswith("S") else (other, key)
+    if source.startswith("S") and main.startswith("S"):
+        target = verdicts.get(source, {}).get("same_as", "")
+        return (target.startswith("N") and target in candidates
+                and same_contract_issue(source, target, verdicts, candidates)
+                and same_contract_issue(main, target, verdicts, candidates))
+    if not (source.startswith("S") and main.startswith("N")):
+        return False
+    a, b = verdicts.get(source, {}), verdicts.get(main, {})
+    if a.get("same_as") != main or a.get("status") != "open" or b.get("status") != "open":
+        return False
+    path = candidates[key][0]["path"]
+    if not path or path != candidates[other][0]["path"]:
+        return False
+    def cited(v):
+        return {(c["line"], c["code"].strip()) for c in v.get("citations", []) if c["path"] == path}
+    return bool(cited(a) & cited(b))
+
+
 def challenge_result(f, check, packet):
     if not check or check["status"] not in ("open", "false_positive"):
         return check
     links = proof(check, packet)
     paths = {r["path"] for r in links}
     chain = check.get("chain")
-    if (not planning.coherent(check.get("counterexample", ""))
+    counter = check.get("counterexample", "")
+    if check["status"] == "open" and "contract_evidence" in packet:
+        # A missing assertion in a test is distinct from an unverified claim.
+        counter = re.sub(r"((?:测试|模拟函数|mock|桩函数)(?:也|并)?)未验证(?=实参|参数|传参|返回值)",
+                         r"\1未断言", counter, flags=re.I)
+    if (not planning.coherent(counter)
             or chain not in (("refuted",) if check["status"] == "false_positive" else ("direct", "cross_file", "advice"))
             or check["status"] == "open" and f["path"] and f["path"] not in paths
             or not paths or len(links) != len(check.get("citations", []))
@@ -517,7 +599,7 @@ def apply(
             and not inline.anchor(index, f)
         ):
             challenge[key] = f
-    if challenge and (packet.get("module_only") or data.get("_sync")):
+    if challenge and (packet.get("module_only") or data.get("_sync") or "contract_evidence" in packet):
         import agent
         usage = agent.usage.get() or {}
         remaining_tokens = opts["token_budget"] - sum(usage.get(k,0) for k in ("input_tokens","output_tokens"))
@@ -684,6 +766,12 @@ def apply(
                                   reason=(v or {}).get("anchor_reason", "")[:160])
             if not match:
                 match = historical_match(f, sig, previous, old, data["files"])
+        if "contract_evidence" in packet and opts["merge_duplicate_findings"]:
+            target = next((k for k in accepted_roots.values() if k in refs
+                           and same_contract_issue(key, k, verdicts, candidates)), None)
+            if target:
+                decisions[key] = "merged:" + target
+                continue
         if root in accepted_roots and opts["merge_duplicate_findings"]:
             decisions[key] = "merged:" + accepted_roots[root]
             continue
@@ -774,7 +862,7 @@ def apply(
             if not v or v["status"] != "open" or conflict(v) or key not in refs:
                 pending.append("跨轮高风险意见尚未核实")
             elif refs[key] not in rated and not (
-                data.get("_sync") and v.get("chain") == "advice"
+                (data.get("_sync") or "contract_evidence" in packet) and v.get("chain") == "advice"
                 and candidates[key][0]["category"] == "suggestion"
             ):
                 pending.append("跨轮高风险意见尚未计入评分")
