@@ -69,7 +69,11 @@ def _invoke(prompt, path, schema):
             schema_file = Path(tmp)/schema
             schema_file.write_text(json.dumps(spec))
             schema = "verify.json"
-        memory = review_memory.current.get() if schema in ('schema.json','incremental.json') else None
+        isolated = schema == "investigation_review.json"
+        if isolated:
+            schema_file = ROOT/"schema.json"
+            schema = "schema.json"
+        memory = review_memory.current.get() if not isolated and schema in ('schema.json','incremental.json') else None
         if memory and memory.ephemeral:
             memory=None
         sid = memory.sid if memory else ''
@@ -465,9 +469,15 @@ previous.open 是上轮所有未关闭问题。followup 必须逐项返回原 id
             stats['session_rotated']=True
     answer=invoke(prompt,path,'incremental.json' if incremental else 'schema.json')
     citations.resolve_main(packet, answer)
+    if (data.get("_tools") and not sync and not incremental and not data.get("focused")
+            and not data.get("skipped") and not packet.get("unread_files")):
+        import investigation
+        answer=investigation.followup(data,packet,answer,invoke,path,stats,opts)
     stages=list(modules)
     for attempt in range(2):
         if sync or incremental or data.get('focused') or data.get('skipped') or not data.get('_supplement'):
+            break
+        if data.get("_research_followup"):
             break
         needs,_=planning.gap_review(packet,answer)
         coverage=source_budget.audit(data,packet,delivered)

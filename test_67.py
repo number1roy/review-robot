@@ -102,3 +102,33 @@ class Tools(TestCase):
         self.assertEqual(p["supplement"][0]["side"],"head")
         self.assertEqual(p["research"]["G1"]["sources"][0]["side"],"base")
         self.assertFalse(et.RecordedStore(self.store.history,dict(self.data,head="a"*40)).ask(**q))
+
+    def test_reserve(self):
+        import investigation as inv
+        opts=options.options()
+        for info in [dict(calls=13),dict(input_tokens=310000),dict(stages={"investigate":{"input_tokens":105000}})]:
+            stats=dict(token_budget=350000,max_model_calls=16,calls=0)
+            stats.update(info)
+            self.assertFalse(inv.available(stats,opts,1000,"before"))
+        self.assertTrue(inv.available(dict(calls=5,token_budget=350000,max_model_calls=16,input_tokens=171000),opts,5000,"after"))
+
+    def test_followup_preserves_findings_and_requires_proof(self):
+        from investigation import followup
+        from unittest.mock import Mock
+        import planning
+        opts=options.options()
+        original=dict(partial=True,gap="routing",findings=[dict(title="original")],ratings=[dict(value="unknown")])
+        for issue in ("missing","dropped","valid"):
+            packet=dict(head=self.data["head"],files=[])
+            req=dict(tool="read_lines",path="route.py",start=1,end=2,side="head",term="")
+            first=dict(status="search",reason="check",questions=[],requests=[req],evidence=[])
+            last=dict(first,status="supported",evidence=["R0.0"])
+            check=dict(id="G1",path="route.py",status="resolved",claims=["enabled"],reason="ok",conclusion="ok",
+                       quote="def dispatch():" if issue!="missing" else "fake")
+            result=dict(original,gap_checks=[check],gap="",partial=False,ratings=[dict(value="3")])
+            if issue=="dropped":
+                result["findings"]=[]
+            updated=followup(dict(_tools=self.store),packet,original,Mock(side_effect=[first,last,result]),None,dict(calls=0,token_budget=350000),opts)
+            self.assertEqual(updated["partial"],issue!="valid")
+            if issue=="valid":
+                self.assertIn("G1",planning.gap_review(packet,updated)[1])

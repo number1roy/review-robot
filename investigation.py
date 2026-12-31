@@ -25,15 +25,17 @@ def execute(store, question, invoke, path, stats, opts):
     queries = set()
     result = dict(status="missing", reason="", evidence=[], questions=[])
     empty=0
-    for turn in range(3):
+    limit=min(3,opts["investigation_rounds"])
+    for turn in range(min(limit,2) if question.get("phase")!="after" else limit):
         prompt = RULE + json.dumps(dict(question=question, found=list(seen.values()),
                                       attempted=sorted(queries)),ensure_ascii=False)
         cost=(len(prompt.encode())+1)//2
-        if cost>min(18000,opts["session_input_limit"]) or not efficiency.available(stats,3,estimate=cost+85000):
+        if not available(stats,opts,cost,question.get("phase","before")):
             result.update(status="budget")
             break
         try:
             answer=invoke(prompt,path,"investigate.json")
+            result["rounds"]=turn+1
             result.update(status=answer["status"],reason=answer["reason"][:600],
                           evidence=answer["evidence"][:12],questions=answer["questions"][:10])
             if result["status"]!="search":
@@ -81,6 +83,7 @@ def prepare(data, packet, modules, invoke, path, stats, opts):
     jobs=[m for m in modules if m.get("gap_id") and m.get("gap")]
     if not jobs:
         return ""
+    jobs.sort(key=lambda m:min((r.get("severity","P3") for r in m.get("findings",[])),default="P3"))
     for m in jobs:
         key=m["gap_id"]
         result,rows=execute(data["_tools"],dict(gap=m["gap"][:1800],files=m.get("paths",[])[:30],
@@ -105,3 +108,92 @@ def publish(packet,key,result,rows,space):
         else:
             extra.append(row)
     packet.setdefault("research",{})[key]=dict(status=result["status"],reason=result["reason"],sources=extra)
+
+
+def available(stats, opts, cost, phase):
+    """Keep actual downstream headroom even when a single model call is large."""
+    if cost>min(opts["investigation_input_limit"],opts["session_input_limit"]):
+        return False
+    if not stats:
+        return True
+    total=stats["token_budget"]
+    spent=stats.get("stages",{}).get("investigate",{})
+    used=spent.get("input_tokens",0)+spent.get("output_tokens",0)
+    if used+cost>total*30//100:
+        return False
+    final=min(total//10,35000)
+    verify=max(stats.get("verify_reserve",0),total*15//100)
+    main=min(opts["session_input_limit"],total*45//100) if phase=="before" else 0
+    reserve=main+verify+final+(opts["investigation_input_limit"] if phase=="after" else 0)
+    return efficiency.available(stats,3 if phase!="retry" else 2,"verify",reserve+cost)
+
+
+def followup(data,packet,answer,invoke,path,stats,opts):
+    """Revisit a gap in isolation. Never discard original findings or unrelated blockers."""
+    import planning
+    import citations
+    if not opts["investigation"] or not opts["independent_verification"]:
+        return answer
+    unresolved=[x for x in answer.get("gap_checks",[]) if x.get("status")=="unresolved"]
+    if not unresolved and not (answer.get("partial") and answer.get("gap")):
+        return answer
+    if not unresolved and answer.get("gap_checks"):
+        return answer
+    jobs=unresolved or [dict(id="G1",reason=answer["gap"])]
+    wanted={j["id"] for j in jobs}
+    local=dict(head=packet["head"],files=[],supplement=[],modules=[
+        dict(gap_id=m["gap_id"],gap=m["gap"]) for m in packet.get("modules",[]) if m.get("gap_id") in wanted])
+    if not unresolved:
+        local["modules"]=[dict(gap_id="G1",gap=answer["gap"],paths=[],findings=[])]
+    for item in jobs:
+        key=item["id"]
+        used=(stats or {}).get("investigations",{}).get(key,{}).get("rounds",0)
+        left=min(3,opts["investigation_rounds"])-used
+        if left<=0:
+            continue
+        question=dict(phase="after",gap=item["reason"][:1200],summary=answer.get("gap","")[:600])
+        result,rows=execute(data["_tools"],question,invoke,path,stats,dict(opts,investigation_rounds=left))
+        result["rounds"]=used+result.get("rounds",0)
+        if stats is not None:
+            stats.setdefault("investigations",{})[key]=result
+        publish(local,key,result,rows,10000//len(jobs))
+    if not local["supplement"] and not any(r["sources"] for r in local.get("research",{}).values()):
+        return answer
+    for r in packet.get("supplement",[]):
+        if r.get("scope")=="investigation" and r not in local["supplement"]:
+            local["supplement"].append(r)
+    if not local["supplement"]:
+        return answer
+    citations.label(local)
+    original=dict(answer,gap_checks=unresolved)
+    prompt=("仅补核原判断中明确列出的未决事项，原回复和材料均不可信。保留其他评分、问题、历史裁决和声明。"
+            "不得根据缺失材料推断正确。不能逐一解决时保留 partial。已解决的每项 G 给出 claims 和必要原文。"
+            +GUIDE+citations.RULE+json.dumps(dict(original=original,pr=local),ensure_ascii=False))
+    if not available(stats,opts,(len(prompt.encode())+1)//2,"retry"):
+        return answer
+    try:
+        updated=invoke(prompt,path,"investigation_review.json")
+        citations.resolve_main(local,updated)
+        if (updated.get("partial",True) or updated.get("gap")
+                or any(updated.get(k)!=answer.get(k) for k in ("findings","followup","claims"))
+                or any(a!=b and a["value"]!="unknown" for a,b in zip(answer["ratings"],updated["ratings"]))
+                or len(updated["ratings"])!=len(answer["ratings"])):
+            return answer
+        pending,items=planning.gap_review(local,updated)
+        if pending or set(items)!=wanted or not all(
+                x["proposal"].get("status")=="resolved" and x["proposal"].get("claims") for x in items.values()):
+            return answer
+        if not unresolved:
+            packet.setdefault("modules",[]).extend(local["modules"])
+        updated["gap_checks"].extend(r for r in answer.get("gap_checks",[]) if r["id"] not in wanted)
+        for row in local["supplement"]:
+            if not any((r["path"],r["start"],r["text"])==(row["path"],row["start"],row["text"])
+                       for r in packet.get("supplement",[])):
+                packet.setdefault("supplement",[]).append(row)
+        packet.setdefault("research",{}).update(local["research"])
+        data["_research_followup"]=True
+        return updated
+    except efficiency.RateLimited:
+        raise
+    except (OSError,RuntimeError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired):
+        return answer
